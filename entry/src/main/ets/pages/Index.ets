@@ -1,7 +1,7 @@
 // pages/Index.ets
 
 import { OfdApi } from '../api/OfdApi'
-import { OfdDocumentDTO } from '../api/OfdApi'
+import { OfdDocumentDTO } from '../model/OfdTypes'
 import picker from '@ohos.file.picker'
 import { BusinessError } from '@ohos.base'
 import { isOfdFile, isPdfFile } from '../utils/FileUtil'
@@ -80,8 +80,15 @@ struct Index {
         this.addLog('📄 调用 parseOfd...')
         doc = await this.api.parseOfd(fileUri, fileName)
       }
-
+      if (typeof doc === 'string') {
+        doc = JSON.parse(doc)
+        console.info('[Index] doc 已从字符串解析为对象')
+      }
       if (doc) {
+        console.info('[Index] doc 不为空，开始解析')
+        console.info('[Index] doc.fileId 的值:', doc.fileId)
+        console.info('[Index] doc.pageCount 的值:', doc.pageCount)
+        console.info('[Index] typeof doc:', typeof doc)
         const fileId: string = doc.fileId
         const pageCount: number = doc.pageCount
         const title: string = doc.title || '未命名'
@@ -92,7 +99,7 @@ struct Index {
             '🆔 fileId：' + fileId + '\n' +
             '📑 总页数：' + String(pageCount) + '\n' +
             '📌 标题：' + title
-
+        console.info('[Index] this.testResult 已更新: ' + this.testResult)
         this.addLog('✅ 解析成功: fileId=' + fileId + ', 页数=' + String(pageCount))
       }
     } catch (err) {

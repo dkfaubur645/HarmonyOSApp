@@ -351,3 +351,64 @@ export function createTempFilePath(baseName: string, extension: string, cacheDir
   }
   return `/data/storage/el2/base/haps/entry/temp/${fileName}`
 }
+// utils/FileUtil.ets
+
+/**
+ * 构造 multipart/form-data body
+ * @param fileData 文件二进制数据
+ * @param fileName 文件名
+ * @param fieldName 表单字段名（默认 file）
+ * @returns { body: ArrayBuffer, boundary: string, contentType: string }
+ */
+interface GeneratedTypeLiteralInterface_1 {
+  body: ArrayBuffer;
+  boundary: string;
+  contentType: string;
+}
+
+export function buildMultipartBody(
+  fileData: ArrayBuffer,
+  fileName: string,
+  fieldName: string = 'file'
+): GeneratedTypeLiteralInterface_1 {
+  const boundary: string = '----HarmonyBoundary' + Date.now().toString(16)
+  const CRLF: string = '\r\n'
+
+  // 构造 multipart 各部分
+  const parts: string[] = []
+
+  // 文件部分
+  parts.push(
+    '--' + boundary + CRLF +
+      'Content-Disposition: form-data; name="' + fieldName + '"; filename="' + fileName + '"' + CRLF +
+      'Content-Type: application/octet-stream' + CRLF +
+      CRLF
+  )
+
+  // 拼接字符串部分（不含文件数据）
+  const headerStr: string = parts.join('')
+  const footerStr: string = CRLF + '--' + boundary + '--' + CRLF
+
+  // 计算总长度
+  const encoder: util.TextEncoder = new util.TextEncoder('utf-8')
+  const headerBytes: Uint8Array = encoder.encodeInto(headerStr)
+  const footerBytes: Uint8Array = encoder.encodeInto(footerStr)
+  const fileBytes: Uint8Array = new Uint8Array(fileData)
+
+  // 组装完整 body
+  const totalLength: number = headerBytes.length + fileBytes.length + footerBytes.length
+  const body: Uint8Array = new Uint8Array(totalLength)
+
+  let offset: number = 0
+  body.set(headerBytes, offset)
+  offset += headerBytes.length
+  body.set(fileBytes, offset)
+  offset += fileBytes.length
+  body.set(footerBytes, offset)
+
+  return {
+    body: body.buffer as ArrayBuffer,
+    boundary: boundary,
+    contentType: 'multipart/form-data; boundary=' + boundary
+  }
+}
