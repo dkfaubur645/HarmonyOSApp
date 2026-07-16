@@ -97,16 +97,14 @@ export async function saveArrayBufferToFile(uri: string, data: ArrayBuffer): Pro
 }
 
 /**
- * 读取文件并返回为字符串（用于小文本文件）
- *
- * @param uri 文件 URI
- * @param encoding 编码，默认 'utf-8'
- * @returns 文件内容字符串
+ * 读取文件并返回为字符串
+ * ✅ 使用 TextDecoder.create() 替代 new TextDecoder()
  */
 export async function readFileToString(uri: string, encoding: string = 'utf-8'): Promise<string> {
-  const buffer = await readFileToArrayBuffer(uri)
-  const decoder = new util.TextDecoder(encoding)
-  return decoder.decode(new Uint8Array(buffer))
+  const buffer: ArrayBuffer = await readFileToArrayBuffer(uri)
+  // 使用 TextDecoder.create() 创建解码器
+  const decoder: util.TextDecoder = util.TextDecoder.create(encoding)
+  return decoder.decode(new Uint8Array(buffer), { stream: false })
 }
 
 /**
