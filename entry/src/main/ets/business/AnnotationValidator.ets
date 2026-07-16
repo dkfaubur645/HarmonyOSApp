@@ -1,137 +1,113 @@
-//校验批注公共字段和类型专属字段
-
-import {
-  AnnotationLinkType,
-  AnnotationPayload,
-  AnnotationReplyCreateRequest,
-  AnnotationReplyUpdateRequest,
-  AnnotationType
-} from '../model/AnnotationTypes';
+import { AnnotationDTO, AnnotationReplyDTO } from '../model/OfdTypes'
+import { AnnotationLinkType, AnnotationType } from '../model/AnnotationTypes'
 
 export class AnnotationValidator {
   static validateFileId(fileId: string): void {
     if (fileId.trim().length === 0) {
-      throw new Error('fileId 不能为空');
+      throw new Error('fileId 不能为空，请先解析文档')
     }
   }
 
-  static validateId(id: string, name: string = 'ID'): void {
-    if (id.trim().length === 0) {
-      throw new Error(`${name} 不能为空`);
+  static validateId(id: string | undefined, name: string = 'ID'): void {
+    if (id === undefined || id.trim().length === 0) {
+      throw new Error(name + ' 不能为空')
     }
   }
 
   static validatePageIndex(pageIndex: number): void {
     if (!Number.isInteger(pageIndex) || pageIndex < 0) {
-      throw new Error('pageIndex 必须是从 0 开始的整数');
+      throw new Error('pageIndex 必须是从 0 开始的整数')
     }
   }
 
-  static validateAnnotation(annotation: AnnotationPayload): void {
-    AnnotationValidator.validatePageIndex(annotation.pageIndex);
-    AnnotationValidator.validateFiniteNumber(annotation.x, 'x');
-    AnnotationValidator.validateFiniteNumber(annotation.y, 'y');
-    AnnotationValidator.validatePositiveNumber(annotation.width, 'width');
-    AnnotationValidator.validatePositiveNumber(annotation.height, 'height');
+  static validateAnnotation(annotation: AnnotationDTO): void {
+    AnnotationValidator.validatePageIndex(annotation.pageIndex)
+    AnnotationValidator.validateFiniteNumber(annotation.x, 'x')
+    AnnotationValidator.validateFiniteNumber(annotation.y, 'y')
+    AnnotationValidator.validatePositiveNumber(annotation.width, 'width')
+    AnnotationValidator.validatePositiveNumber(annotation.height, 'height')
 
     if (annotation.opacity !== undefined &&
-      (annotation.opacity < 0 || annotation.opacity > 1 || !Number.isFinite(annotation.opacity))) {
-      throw new Error('opacity 必须在 0 到 1 之间');
+      (!Number.isFinite(annotation.opacity) || annotation.opacity < 0 || annotation.opacity > 1)) {
+      throw new Error('opacity 必须在 0 到 1 之间')
     }
     if (annotation.lineWidth !== undefined) {
-      AnnotationValidator.validatePositiveNumber(annotation.lineWidth, 'lineWidth');
+      AnnotationValidator.validatePositiveNumber(annotation.lineWidth, 'lineWidth')
     }
     if (annotation.fontSize !== undefined) {
-      AnnotationValidator.validatePositiveNumber(annotation.fontSize, 'fontSize');
+      AnnotationValidator.validatePositiveNumber(annotation.fontSize, 'fontSize')
     }
     if (annotation.color !== undefined) {
-      AnnotationValidator.validateColor(annotation.color, 'color');
+      AnnotationValidator.validateColor(annotation.color, 'color')
+    }
+    if (annotation.strokeColor !== undefined) {
+      AnnotationValidator.validateColor(annotation.strokeColor, 'strokeColor')
     }
     if (annotation.fontColor !== undefined) {
-      AnnotationValidator.validateColor(annotation.fontColor, 'fontColor');
+      AnnotationValidator.validateColor(annotation.fontColor, 'fontColor')
     }
 
-    AnnotationValidator.validateTypeSpecificFields(annotation);
+    AnnotationValidator.validateTypeSpecificFields(annotation)
   }
 
-  static validateReply(request: AnnotationReplyCreateRequest | AnnotationReplyUpdateRequest): void {
-    AnnotationValidator.validateReplyContent(request.content);
-  }
-
-  static validateReplyContent(content: string): void {
-    if (content.trim().length === 0) {
-      throw new Error('回复内容不能为空');
+  static validateReply(reply: AnnotationReplyDTO): void {
+    if (reply.content.trim().length === 0) {
+      throw new Error('回复内容不能为空')
     }
   }
 
-  private static validateTypeSpecificFields(annotation: AnnotationPayload): void {
+  private static validateTypeSpecificFields(annotation: AnnotationDTO): void {
     switch (annotation.type) {
       case AnnotationType.TEXTBOX:
       case AnnotationType.STICKYNOTE:
-        AnnotationValidator.requireText(annotation.content, 'content');
-        break;
       case AnnotationType.REPLACE:
-        AnnotationValidator.requireText(annotation.replacementText, 'replacementText');
-        break;
-      case AnnotationType.ARROW:
-        if (annotation.endX === undefined || annotation.endY === undefined) {
-          throw new Error('ARROW 必须包含 endX 和 endY');
-        }
-        AnnotationValidator.validateFiniteNumber(annotation.endX, 'endX');
-        AnnotationValidator.validateFiniteNumber(annotation.endY, 'endY');
-        break;
+        AnnotationValidator.requireText(annotation.content, 'content')
+        break
       case AnnotationType.FREEHAND:
-        if (annotation.points === undefined || annotation.points.length < 2) {
-          throw new Error('FREEHAND 至少需要两个路径点');
-        }
-        annotation.points.forEach((point) => {
-          AnnotationValidator.validateFiniteNumber(point.x, 'point.x');
-          AnnotationValidator.validateFiniteNumber(point.y, 'point.y');
-        });
-        break;
+        AnnotationValidator.requireText(annotation.pathPoints, 'pathPoints')
+        break
       case AnnotationType.STAMP:
-        AnnotationValidator.requireText(annotation.stampName, 'stampName');
-        break;
+        AnnotationValidator.requireText(annotation.stampBase64, 'stampBase64')
+        break
       case AnnotationType.LINK:
-        if (annotation.link === undefined) {
-          throw new Error('LINK 必须包含 link');
-        }
-        if (annotation.link.type === AnnotationLinkType.URI) {
-          AnnotationValidator.requireText(annotation.link.uri, 'link.uri');
-        } else if (annotation.link.type === AnnotationLinkType.GOTO_PAGE) {
-          if (annotation.link.targetPageIndex === undefined) {
-            throw new Error('GOTO_PAGE 必须包含 targetPageIndex');
+        if (annotation.actionType === AnnotationLinkType.URI) {
+          AnnotationValidator.requireText(annotation.uri, 'uri')
+        } else if (annotation.actionType === AnnotationLinkType.GOTO_PAGE) {
+          if (annotation.targetPageIndex === undefined) {
+            throw new Error('GOTO_PAGE 必须包含 targetPageIndex')
           }
-          AnnotationValidator.validatePageIndex(annotation.link.targetPageIndex);
+          AnnotationValidator.validatePageIndex(annotation.targetPageIndex)
+        } else {
+          throw new Error('LINK 必须包含有效的 actionType')
         }
-        break;
+        break
       default:
-        break;
+        break
     }
   }
 
   private static validateColor(value: string, name: string): void {
-    const colorPattern: RegExp = /^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/;
+    const colorPattern: RegExp = /^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/
     if (!colorPattern.test(value)) {
-      throw new Error(`${name} 必须是 #RRGGBB 或 #AARRGGBB 格式`);
+      throw new Error(name + ' 必须是 #RRGGBB 或 #AARRGGBB 格式')
     }
   }
 
   private static validateFiniteNumber(value: number, name: string): void {
     if (!Number.isFinite(value)) {
-      throw new Error(`${name} 必须是有限数字`);
+      throw new Error(name + ' 必须是有限数字')
     }
   }
 
   private static validatePositiveNumber(value: number, name: string): void {
     if (!Number.isFinite(value) || value <= 0) {
-      throw new Error(`${name} 必须大于 0`);
+      throw new Error(name + ' 必须大于 0')
     }
   }
 
   private static requireText(value: string | undefined, name: string): void {
     if (value === undefined || value.trim().length === 0) {
-      throw new Error(`${name} 不能为空`);
+      throw new Error(name + ' 不能为空')
     }
   }
 }

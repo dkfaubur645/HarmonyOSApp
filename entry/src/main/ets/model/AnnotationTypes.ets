@@ -1,117 +1,67 @@
-/**
- * 批注核心领域模型，定义13种批注、回复、链接、手绘点和 API
- *
- * 本文件由 C 模块维护，避免与 A 正在建设的 OfdTypes.ets 产生并行开发冲突。
- * 集成时 OfdTypes.ets 可以直接重新导出这里的类型。
- */
+import {
+  AnnotationDTO,
+  AnnotationReplyDTO,
+  AnnotationType as OfdAnnotationType,
+  LinkActionType
+} from './OfdTypes'
 
-export enum AnnotationType {
-  HIGHLIGHT = 'HIGHLIGHT',
-  UNDERLINE = 'UNDERLINE',
-  SQUIGGLY = 'SQUIGGLY',
-  STRIKEOUT = 'STRIKEOUT',
-  REPLACE = 'REPLACE',
-  TEXTBOX = 'TEXTBOX',
-  STICKYNOTE = 'STICKYNOTE',
-  ARROW = 'ARROW',
-  CIRCLE = 'CIRCLE',
-  RECTANGLE = 'RECTANGLE',
-  FREEHAND = 'FREEHAND',
-  STAMP = 'STAMP',
-  LINK = 'LINK'
+/** 兼容 ArkTS 的批注类型常量，实际类型以 A 的 OfdTypes 为唯一来源。 */
+export class AnnotationType {
+  static readonly HIGHLIGHT: OfdAnnotationType = 'HIGHLIGHT'
+  static readonly UNDERLINE: OfdAnnotationType = 'UNDERLINE'
+  static readonly SQUIGGLY: OfdAnnotationType = 'SQUIGGLY'
+  static readonly STRIKEOUT: OfdAnnotationType = 'STRIKEOUT'
+  static readonly REPLACE: OfdAnnotationType = 'REPLACE'
+  static readonly TEXTBOX: OfdAnnotationType = 'TEXTBOX'
+  static readonly STICKYNOTE: OfdAnnotationType = 'STICKYNOTE'
+  static readonly ARROW: OfdAnnotationType = 'ARROW'
+  static readonly CIRCLE: OfdAnnotationType = 'CIRCLE'
+  static readonly RECTANGLE: OfdAnnotationType = 'RECTANGLE'
+  static readonly FREEHAND: OfdAnnotationType = 'FREEHAND'
+  static readonly STAMP: OfdAnnotationType = 'STAMP'
+  static readonly LINK: OfdAnnotationType = 'LINK'
 }
 
-export enum AnnotationLinkType {
-  GOTO_PAGE = 'GOTO_PAGE',
-  URI = 'URI'
+export class AnnotationLinkType {
+  static readonly GOTO_PAGE: LinkActionType = 'GOTO_PAGE'
+  static readonly URI: LinkActionType = 'URI'
 }
 
 export interface AnnotationPoint {
-  x: number;
-  y: number;
+  x: number
+  y: number
 }
 
-export interface AnnotationLink {
-  type: AnnotationLinkType;
-  uri?: string;
-  targetPageIndex?: number;
+export interface AnnotationDraftOptions {
+  color?: string
+  opacity?: number
+  content?: string
+  fontSize?: number
+  fontColor?: string
+  strokeColor?: string
+  lineWidth?: number
+  points?: AnnotationPoint[]
+  stampBase64?: string
+  actionType?: LinkActionType
+  targetPageIndex?: number
+  uri?: string
+  hidden?: boolean
 }
 
-/** 新增和修改批注共用的数据结构，坐标单位统一为毫米。 */
-export interface AnnotationPayload {
-  type: AnnotationType;
-  pageIndex: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  color?: string;
-  opacity?: number;
-  content?: string;
-  replacementText?: string;
-  fontSize?: number;
-  fontColor?: string;
-  lineWidth?: number;
-  points?: AnnotationPoint[];
-  endX?: number;
-  endY?: number;
-  stampName?: string;
-  link?: AnnotationLink;
-  author?: string;
-  hidden?: boolean;
-}
-
-export interface Annotation extends AnnotationPayload {
-  id: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface AnnotationCreateRequest extends AnnotationPayload {
-}
-
-export interface AnnotationUpdateRequest extends AnnotationPayload {
-}
-
-export interface AnnotationReply {
-  id: string;
-  annotationId: string;
-  content: string;
-  author?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface AnnotationReplyCreateRequest {
-  content: string;
-  author?: string;
-}
-
-export interface AnnotationReplyUpdateRequest {
-  content: string;
-  author?: string;
-}
-
-export interface AnnotationReplySyncRequest {
-  replies: AnnotationReply[];
-}
-
-/**
- * C 模块依赖的最小 API 契约。A 的 OfdApi 完成后只需实现这些方法即可联调。
- */
+/** C 模块依赖的 API #5～#16 契约。 */
 export interface AnnotationApi {
-  getPageAnnotations(fileId: string, pageIndex: number): Promise<Annotation[]>;
-  getAllAnnotations(fileId: string): Promise<Annotation[]>;
-  postAnnotation(fileId: string, request: AnnotationCreateRequest): Promise<Annotation>;
-  putAnnotation(fileId: string, annotationId: string, request: AnnotationPayload): Promise<Annotation>;
-  deleteAnnotation(fileId: string, annotationId: string): Promise<void>;
-  deletePageAnnotations(fileId: string, pageIndex: number): Promise<void>;
-  getAllAnnotationReplies(fileId: string): Promise<AnnotationReply[]>;
-  getAnnotationReplies(fileId: string, annotationId: string): Promise<AnnotationReply[]>;
+  getPageAnnotations(fileId: string, pageIndex: number): Promise<AnnotationDTO[]>
+  getAllAnnotations(fileId: string): Promise<AnnotationDTO[]>
+  postAnnotation(fileId: string, request: AnnotationDTO): Promise<AnnotationDTO>
+  putAnnotation(fileId: string, annotationId: string, request: AnnotationDTO): Promise<AnnotationDTO>
+  deleteAnnotation(fileId: string, annotationId: string): Promise<void>
+  deletePageAnnotations(fileId: string, pageIndex: number): Promise<void>
+  getAllAnnotationReplies(fileId: string): Promise<AnnotationReplyDTO[]>
+  getAnnotationReplies(fileId: string, annotationId: string): Promise<AnnotationReplyDTO[]>
   postAnnotationReply(fileId: string, annotationId: string,
-    request: AnnotationReplyCreateRequest): Promise<AnnotationReply>;
+    request: AnnotationReplyDTO): Promise<AnnotationReplyDTO>
   putAnnotationReply(fileId: string, annotationId: string, replyId: string,
-    request: AnnotationReplyUpdateRequest): Promise<AnnotationReply>;
-  deleteAnnotationReply(fileId: string, annotationId: string, replyId: string): Promise<void>;
-  syncAnnotationReplies(fileId: string, request: AnnotationReplySyncRequest): Promise<AnnotationReply[]>;
+    request: AnnotationReplyDTO): Promise<AnnotationReplyDTO>
+  deleteAnnotationReply(fileId: string, annotationId: string, replyId: string): Promise<void>
+  syncAnnotationReplies(fileId: string, replies: AnnotationReplyDTO[]): Promise<AnnotationReplyDTO[]>
 }

@@ -1,97 +1,97 @@
-import {
-  Annotation,
-  AnnotationApi,
-  AnnotationCreateRequest,
-  AnnotationReply,
-  AnnotationReplyCreateRequest,
-  AnnotationReplySyncRequest,
-  AnnotationReplyUpdateRequest,
-  AnnotationPayload
-} from '../main/ets/model/AnnotationTypes';
+import { AnnotationDTO, AnnotationReplyDTO } from '../main/ets/model/OfdTypes'
+import { AnnotationApi } from '../main/ets/model/AnnotationTypes'
 
-/** 单元测试使用的内存 API，实现与真实服务器相同的业务语义。 */
+/** 单元测试使用的内存 API，实现与 API #5～#16 相同的业务语义。 */
 export class MemoryAnnotationApi implements AnnotationApi {
-  private annotations: Annotation[] = [];
-  private replies: AnnotationReply[] = [];
-  private annotationSequence: number = 1;
-  private replySequence: number = 1;
+  private annotations: AnnotationDTO[] = []
+  private replies: AnnotationReplyDTO[] = []
+  private annotationSequence: number = 1
+  private replySequence: number = 1
 
-  async getPageAnnotations(fileId: string, pageIndex: number): Promise<Annotation[]> {
-    return this.annotations.filter((item) => item.pageIndex === pageIndex);
+  async getPageAnnotations(fileId: string, pageIndex: number): Promise<AnnotationDTO[]> {
+    return this.annotations.filter((item: AnnotationDTO) => item.pageIndex === pageIndex)
   }
 
-  async getAllAnnotations(fileId: string): Promise<Annotation[]> {
-    return this.annotations.slice();
+  async getAllAnnotations(fileId: string): Promise<AnnotationDTO[]> {
+    return this.annotations.slice()
   }
 
-  async postAnnotation(fileId: string, request: AnnotationCreateRequest): Promise<Annotation> {
-    const created: Annotation = this.toAnnotation(`annotation-${this.annotationSequence++}`, request);
-    this.annotations.push(created);
-    return created;
+  async postAnnotation(fileId: string, request: AnnotationDTO): Promise<AnnotationDTO> {
+    const created: AnnotationDTO = MemoryAnnotationApi.copyAnnotation(
+      'annotation-' + String(this.annotationSequence++), request)
+    this.annotations.push(created)
+    return created
   }
 
-  async putAnnotation(fileId: string, annotationId: string,
-    request: AnnotationPayload): Promise<Annotation> {
-    const updated: Annotation = this.toAnnotation(annotationId, request);
-    this.annotations = this.annotations.filter((item) => item.id !== annotationId);
-    this.annotations.push(updated);
-    return updated;
+  async putAnnotation(fileId: string, annotationId: string, request: AnnotationDTO): Promise<AnnotationDTO> {
+    const updated: AnnotationDTO = MemoryAnnotationApi.copyAnnotation(annotationId, request)
+    this.annotations = this.annotations.filter((item: AnnotationDTO) => item.id !== annotationId)
+    this.annotations.push(updated)
+    return updated
   }
 
   async deleteAnnotation(fileId: string, annotationId: string): Promise<void> {
-    this.annotations = this.annotations.filter((item) => item.id !== annotationId);
-    this.replies = this.replies.filter((item) => item.annotationId !== annotationId);
+    this.annotations = this.annotations.filter((item: AnnotationDTO) => item.id !== annotationId)
+    this.replies = this.replies.filter((item: AnnotationReplyDTO) => item.annotationId !== annotationId)
   }
 
   async deletePageAnnotations(fileId: string, pageIndex: number): Promise<void> {
-    const ids: string[] = this.annotations.filter((item) => item.pageIndex === pageIndex).map((item) => item.id);
-    this.annotations = this.annotations.filter((item) => item.pageIndex !== pageIndex);
-    this.replies = this.replies.filter((item) => ids.indexOf(item.annotationId) < 0);
+    const ids: string[] = []
+    this.annotations.forEach((item: AnnotationDTO) => {
+      if (item.pageIndex === pageIndex && item.id !== undefined) {
+        ids.push(item.id)
+      }
+    })
+    this.annotations = this.annotations.filter((item: AnnotationDTO) => item.pageIndex !== pageIndex)
+    this.replies = this.replies.filter((item: AnnotationReplyDTO) =>
+      item.annotationId === undefined || ids.indexOf(item.annotationId) < 0)
   }
 
-  async getAllAnnotationReplies(fileId: string): Promise<AnnotationReply[]> {
-    return this.replies.slice();
+  async getAllAnnotationReplies(fileId: string): Promise<AnnotationReplyDTO[]> {
+    return this.replies.slice()
   }
 
-  async getAnnotationReplies(fileId: string, annotationId: string): Promise<AnnotationReply[]> {
-    return this.replies.filter((item) => item.annotationId === annotationId);
+  async getAnnotationReplies(fileId: string, annotationId: string): Promise<AnnotationReplyDTO[]> {
+    return this.replies.filter((item: AnnotationReplyDTO) => item.annotationId === annotationId)
   }
 
   async postAnnotationReply(fileId: string, annotationId: string,
-    request: AnnotationReplyCreateRequest): Promise<AnnotationReply> {
-    const created: AnnotationReply = {
-      id: `reply-${this.replySequence++}`,
+    request: AnnotationReplyDTO): Promise<AnnotationReplyDTO> {
+    const created: AnnotationReplyDTO = {
+      id: 'reply-' + String(this.replySequence++),
       annotationId: annotationId,
       content: request.content,
-      author: request.author
-    };
-    this.replies.push(created);
-    return created;
+      author: request.author,
+      parentReplyId: request.parentReplyId
+    }
+    this.replies.push(created)
+    return created
   }
 
   async putAnnotationReply(fileId: string, annotationId: string, replyId: string,
-    request: AnnotationReplyUpdateRequest): Promise<AnnotationReply> {
-    const updated: AnnotationReply = {
+    request: AnnotationReplyDTO): Promise<AnnotationReplyDTO> {
+    const updated: AnnotationReplyDTO = {
       id: replyId,
       annotationId: annotationId,
       content: request.content,
-      author: request.author
-    };
-    this.replies = this.replies.filter((item) => item.id !== replyId);
-    this.replies.push(updated);
-    return updated;
+      author: request.author,
+      parentReplyId: request.parentReplyId
+    }
+    this.replies = this.replies.filter((item: AnnotationReplyDTO) => item.id !== replyId)
+    this.replies.push(updated)
+    return updated
   }
 
   async deleteAnnotationReply(fileId: string, annotationId: string, replyId: string): Promise<void> {
-    this.replies = this.replies.filter((item) => item.id !== replyId);
+    this.replies = this.replies.filter((item: AnnotationReplyDTO) => item.id !== replyId)
   }
 
-  async syncAnnotationReplies(fileId: string, request: AnnotationReplySyncRequest): Promise<AnnotationReply[]> {
-    this.replies = request.replies.slice();
-    return this.replies.slice();
+  async syncAnnotationReplies(fileId: string, replies: AnnotationReplyDTO[]): Promise<AnnotationReplyDTO[]> {
+    this.replies = replies.slice()
+    return this.replies.slice()
   }
 
-  private toAnnotation(id: string, request: AnnotationPayload): Annotation {
+  private static copyAnnotation(id: string, request: AnnotationDTO): AnnotationDTO {
     return {
       id: id,
       type: request.type,
@@ -102,18 +102,17 @@ export class MemoryAnnotationApi implements AnnotationApi {
       height: request.height,
       color: request.color,
       opacity: request.opacity,
+      strokeColor: request.strokeColor,
+      lineWidth: request.lineWidth,
       content: request.content,
-      replacementText: request.replacementText,
       fontSize: request.fontSize,
       fontColor: request.fontColor,
-      lineWidth: request.lineWidth,
-      points: request.points,
-      endX: request.endX,
-      endY: request.endY,
-      stampName: request.stampName,
-      link: request.link,
-      author: request.author,
+      pathPoints: request.pathPoints,
+      stampBase64: request.stampBase64,
+      actionType: request.actionType,
+      targetPageIndex: request.targetPageIndex,
+      uri: request.uri,
       hidden: request.hidden
-    };
+    }
   }
 }

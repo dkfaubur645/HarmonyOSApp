@@ -1,33 +1,12 @@
-//创建不同类型批注并补充默认样式
+import { AnnotationDTO, AnnotationType as OfdAnnotationType } from '../model/OfdTypes'
+import { AnnotationDraftOptions, AnnotationPoint, AnnotationType } from '../model/AnnotationTypes'
+import { AnnotationValidator } from './AnnotationValidator'
 
-import {
-  AnnotationCreateRequest,
-  AnnotationLink,
-  AnnotationPoint,
-  AnnotationType
-} from '../model/AnnotationTypes';
-import { AnnotationValidator } from './AnnotationValidator';
-
-export interface AnnotationDraftOptions {
-  color?: string;
-  opacity?: number;
-  content?: string;
-  replacementText?: string;
-  fontSize?: number;
-  fontColor?: string;
-  lineWidth?: number;
-  points?: AnnotationPoint[];
-  endX?: number;
-  endY?: number;
-  stampName?: string;
-  link?: AnnotationLink;
-  author?: string;
-}
-
+/** 按 A 的 AnnotationDTO 创建可直接提交给 API #7 的批注。 */
 export class AnnotationFactory {
-  static create(type: AnnotationType, pageIndex: number, x: number, y: number,
-    width: number, height: number, options: AnnotationDraftOptions = {}): AnnotationCreateRequest {
-    const request: AnnotationCreateRequest = {
+  static create(type: OfdAnnotationType, pageIndex: number, x: number, y: number,
+    width: number, height: number, options: AnnotationDraftOptions = {}): AnnotationDTO {
+    const annotation: AnnotationDTO = {
       type: type,
       pageIndex: pageIndex,
       x: x,
@@ -37,39 +16,63 @@ export class AnnotationFactory {
       color: options.color === undefined ? AnnotationFactory.defaultColor(type) : options.color,
       opacity: options.opacity === undefined ? AnnotationFactory.defaultOpacity(type) : options.opacity,
       content: options.content,
-      replacementText: options.replacementText,
-      fontSize: options.fontSize === undefined ? 12 : options.fontSize,
+      fontSize: options.fontSize === undefined ? 3.5 : options.fontSize,
       fontColor: options.fontColor === undefined ? '#333333' : options.fontColor,
-      lineWidth: options.lineWidth === undefined ? 1 : options.lineWidth,
-      points: options.points,
-      endX: options.endX,
-      endY: options.endY,
-      stampName: options.stampName,
-      link: options.link,
-      author: options.author,
-      hidden: false
-    };
-    AnnotationValidator.validateAnnotation(request);
-    return request;
+      strokeColor: options.strokeColor,
+      lineWidth: options.lineWidth === undefined ? 0.5 : options.lineWidth,
+      pathPoints: AnnotationFactory.serializePoints(options.points),
+      stampBase64: options.stampBase64,
+      actionType: options.actionType,
+      targetPageIndex: options.targetPageIndex,
+      uri: options.uri,
+      hidden: options.hidden === undefined ? false : options.hidden
+    }
+    AnnotationValidator.validateAnnotation(annotation)
+    return annotation
   }
 
-  private static defaultColor(type: AnnotationType): string {
+  static parsePathPoints(pathPoints: string | undefined): AnnotationPoint[] {
+    if (pathPoints === undefined || pathPoints.length === 0) {
+      return []
+    }
+    const raw: number[][] = JSON.parse(pathPoints) as number[][]
+    const points: AnnotationPoint[] = []
+    raw.forEach((pair: number[]) => {
+      if (pair.length >= 2) {
+        points.push({ x: pair[0], y: pair[1] })
+      }
+    })
+    return points
+  }
+
+  private static serializePoints(points: AnnotationPoint[] | undefined): string | undefined {
+    if (points === undefined) {
+      return undefined
+    }
+    const raw: number[][] = []
+    points.forEach((point: AnnotationPoint) => {
+      raw.push([point.x, point.y])
+    })
+    return JSON.stringify(raw)
+  }
+
+  private static defaultColor(type: OfdAnnotationType): string {
     switch (type) {
       case AnnotationType.HIGHLIGHT:
-        return '#FFF59D';
+        return '#FFF59D'
       case AnnotationType.STICKYNOTE:
-        return '#FFD54F';
+        return '#FFD54F'
       case AnnotationType.REPLACE:
       case AnnotationType.STRIKEOUT:
-        return '#E53935';
+        return '#E53935'
       case AnnotationType.LINK:
-        return '#1976D2';
+        return '#1976D2'
       default:
-        return '#333333';
+        return '#333333'
     }
   }
 
-  private static defaultOpacity(type: AnnotationType): number {
-    return type === AnnotationType.HIGHLIGHT ? 0.45 : 1;
+  private static defaultOpacity(type: OfdAnnotationType): number {
+    return type === AnnotationType.HIGHLIGHT ? 0.45 : 1
   }
 }
