@@ -1,10 +1,12 @@
 // pages/Index.ets
 
+import { DocumentManager } from '../business/DocumentManager'
+import { AppState } from '../store/AppState'
 import { OfdApi } from '../api/OfdApi'
-import { OfdDocumentDTO } from '../model/OfdTypes'
 import picker from '@ohos.file.picker'
 import { BusinessError } from '@ohos.base'
 import { isOfdFile, isPdfFile } from '../utils/FileUtil'
+import { router } from '@kit.ArkUI'
 
 @Entry
 @Component
@@ -17,7 +19,9 @@ struct Index {
   @State inputUrl: string = 'http://82.156.210.167:8080/api/ofd'
   @State logMessages: string[] = []
 
-  private api: OfdApi = new OfdApi()
+  // ===== 管理器 =====
+  private docManager: DocumentManager = new DocumentManager()
+  private state: AppState = AppState.getInstance()
 
   // ============================================================
   // 1. 健康检查
@@ -29,7 +33,8 @@ struct Index {
     this.testResult = '⏳ 正在连接服务器...'
 
     try {
-      const result: string = await this.api.health()
+      const api: OfdApi = new OfdApi()
+      const result: string = await api.health()
       this.testResult = '✅ 连接成功！\n服务器响应：' + result
       this.addLog('✅ 健康检查通过: ' + result)
     } catch (err) {
@@ -42,7 +47,7 @@ struct Index {
   }
 
   // ============================================================
-  // 2. 解析 OFD/PDF
+  // 2. 选择并解析文件
   // ============================================================
 
   async testParseFile(): Promise<void> {
@@ -71,37 +76,33 @@ struct Index {
 
       this.testResult = '⏳ 正在解析 ' + fileName + '...'
 
-      let doc: OfdDocumentDTO | null = null
-
       if (isPdfFile(fileName)) {
-        this.addLog('📄 调用 parsePdf...')
-        doc = await this.api.parsePdf(fileUri, fileName)
+        await this.docManager.openPdf(fileUri, fileName)
       } else {
-        this.addLog('📄 调用 parseOfd...')
-        doc = await this.api.parseOfd(fileUri, fileName)
+        await this.docManager.openOfd(fileUri, fileName)
       }
-      if (typeof doc === 'string') {
-        doc = JSON.parse(doc)
-        console.info('[Index] doc 已从字符串解析为对象')
-      }
-      if (doc) {
-        console.info('[Index] doc 不为空，开始解析')
-        console.info('[Index] doc.fileId 的值:', doc.fileId)
-        console.info('[Index] doc.pageCount 的值:', doc.pageCount)
-        console.info('[Index] typeof doc:', typeof doc)
-        const fileId: string = doc.fileId
-        const pageCount: number = doc.pageCount
-        const title: string = doc.title || '未命名'
 
-        this.testResult =
-          '✅ 解析成功！\n' +
-            '📄 文件名：' + fileName + '\n' +
-            '🆔 fileId：' + fileId + '\n' +
-            '📑 总页数：' + String(pageCount) + '\n' +
-            '📌 标题：' + title
-        console.info('[Index] this.testResult 已更新: ' + this.testResult)
-        this.addLog('✅ 解析成功: fileId=' + fileId + ', 页数=' + String(pageCount))
+      const title: string = this.state.title
+      const pageCount: number = this.state.getPageCount()
+      const fileId: string = this.state.fileId
+
+      this.testResult =
+        '✅ 解析成功！\n' +
+          '📄 文件名：' + fileName + '\n' +
+          '🆔 fileId：' + fileId + '\n' +
+          '📑 总页数：' + String(pageCount) + '\n' +
+          '📌 标题：' + title
+      // ✅ 跳转到编辑器页面（带异常处理）
+      try {
+        await router.pushUrl({ url: 'pages/EditorPage' })
+        console.info('[Index] 跳转成功')
+      } catch (err) {
+        const error: BusinessError = err as BusinessError
+        console.error('[Index] 跳转失败: ' + error.message)
+        this.addLog('⚠️ 跳转失败: ' + error.message)
       }
+      this.addLog('✅ 解析成功: fileId=' + fileId + ', 页数=' + String(pageCount))
+
     } catch (err) {
       const error: BusinessError = err as BusinessError
       this.testResult = '❌ 解析失败：\n' + (error.message || String(err))
@@ -112,7 +113,7 @@ struct Index {
   }
 
   // ============================================================
-  // 3. 日志
+  // 3. 日志管理
   // ============================================================
 
   addLog(message: string): void {
@@ -124,7 +125,31 @@ struct Index {
   }
 
   // ============================================================
-  // 4. UI
+  // 4. 服务器配置
+  // ============================================================
+
+  showConfigDialog(): void {
+    this.inputUrl = this.serverUrl
+    this.showConfig = true
+  }
+
+  saveConfig(): void {
+    let url: string = this.inputUrl.trim()
+    if (url.endsWith('/')) {
+      url = url.slice(0, -1)
+    }
+    this.serverUrl = url
+    // 更新 DocumentManager 中的 API 地址
+    const api: OfdApi = new OfdApi()
+    api.setBaseUrl(url)
+    this.docManager = new DocumentManager()
+    this.showConfig = false
+    this.testResult = '✅ 服务器地址已更新：\n' + url
+    this.addLog('🔧 地址已更新: ' + url)
+  }
+
+  // ============================================================
+  // 5. UI 构建
   // ============================================================
 
   build() {
@@ -147,8 +172,7 @@ struct Index {
             .height(36)
             .fontSize(16)
             .onClick(() => {
-              this.inputUrl = this.serverUrl
-              this.showConfig = true
+              this.showConfigDialog()
             })
         }
         .width('90%')
@@ -212,6 +236,8 @@ struct Index {
           .fontSize(12)
           .fontColor('#999999')
           .margin({ top: 20 })
+          .textAlign(TextAlign.Center)
+          .width('80%')
       }
       .width('100%')
       .height('100%')
@@ -230,6 +256,7 @@ struct Index {
   @Builder
   buildConfigDialog() {
     Column() {
+      // 遮罩层
       Column()
         .width('100%')
         .height('100%')
@@ -238,6 +265,7 @@ struct Index {
           this.showConfig = false
         })
 
+      // 对话框内容
       Column() {
         Text('⚙️ 服务器配置')
           .fontSize(20)
@@ -291,15 +319,7 @@ struct Index {
             .width('40%')
             .backgroundColor('#007AFF')
             .onClick(() => {
-              let url: string = this.inputUrl.trim()
-              if (url.endsWith('/')) {
-                url = url.slice(0, -1)
-              }
-              this.serverUrl = url
-              this.api.setBaseUrl(url)
-              this.showConfig = false
-              this.testResult = '✅ 服务器地址已更新：\n' + url
-              this.addLog('🔧 地址已更新: ' + url)
+              this.saveConfig()
             })
         }
         .width('100%')

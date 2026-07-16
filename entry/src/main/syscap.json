@@ -1,7 +1,5 @@
 {
   "devices": {
-    "phone": {
-      "SystemCapabilityUtils.Lang": true
-    }
+    "general": ["phone", "tablet"]
   }
 }
