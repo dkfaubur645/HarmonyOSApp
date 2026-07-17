@@ -6,23 +6,42 @@ import { OfdApi } from '../api/OfdApi'
 import picker from '@ohos.file.picker'
 import { BusinessError } from '@ohos.base'
 import { isOfdFile, isPdfFile } from '../utils/FileUtil'
-import { AnnotationDTO } from '../model/OfdTypes'
+import router from '@ohos.router'
+import preferences from '@ohos.data.preferences'
+
+// ============================================================
+// 辅助函数：从 URI 中提取文件名并解码（支持中文）
+// ============================================================
+
+function decodeFileNameFromUri(uri: string): string {
+  const raw: string = uri.substring(uri.lastIndexOf('/') + 1)
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+// ============================================================
+// 最近文件项接口
+// ============================================================
+
+interface RecentFile {
+  name: string
+  uri: string
+}
+
+// ============================================================
+// 首页组件
+// ============================================================
 
 @Entry
 @Component
 struct Index {
   // ===== 状态 =====
-  @State testResult: string = '点击下方按钮测试'
-  @State isLoading: boolean = false
   @State serverUrl: string = 'http://82.156.210.167:8080/api/ofd'
-  @State showConfig: boolean = false
-  @State inputUrl: string = 'http://82.156.210.167:8080/api/ofd'
-  @State logMessages: string[] = []
-  @State testMode: boolean = false
-  @State fileId: string = ''
-  @State fileUri: string = ''
-  @State fileName: string = ''
-  @State apiTestResults: string[] = []
+  @State isLoading: boolean = false
+  @State recentFiles: RecentFile[] = []
 
   // ===== 管理器 =====
   private docManager: DocumentManager = new DocumentManager()
@@ -30,513 +49,313 @@ struct Index {
   private api: OfdApi = new OfdApi()
 
   // ============================================================
-  // 1. 健康检查
+  // 生命周期
   // ============================================================
 
-  async testHealth(): Promise<void> {
-    this.addLog('🔍 开始健康检查...')
-    this.isLoading = true
-    this.testResult = '⏳ 正在连接服务器...'
+  async aboutToAppear(): Promise<void> {
+    await this.loadServerUrl()
+    await this.loadRecentFiles()
+    this.checkHealth()
+  }
 
+  // ============================================================
+  // 服务器地址管理
+  // ============================================================
+
+  async loadServerUrl(): Promise<void> {
     try {
-      const result: string = await this.api.health()
-      this.testResult = '✅ 连接成功！\n服务器响应：' + result
-      this.addLog('✅ 健康检查通过: ' + result)
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.testResult = '❌ 连接失败：\n' + (error.message || String(err))
-      this.addLog('❌ 健康检查失败: ' + (error.message || String(err)))
-    } finally {
-      this.isLoading = false
+      const prefs = await preferences.getPreferences(getContext(this), 'ofd_config')
+      const saved = await prefs.get('server_url', '') as string
+      if (saved) {
+        this.serverUrl = saved
+        this.api.setBaseUrl(saved)
+        this.docManager = new DocumentManager()
+      }
+    } catch (e) {
+      console.warn('[Index] 加载服务器地址失败')
+    }
+  }
+
+  async saveServerUrl(url: string): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(getContext(this), 'ofd_config')
+      await prefs.put('server_url', url)
+      await prefs.flush()
+    } catch (e) {
+      console.warn('[Index] 保存服务器地址失败')
     }
   }
 
   // ============================================================
-  // 2. 选择并解析文件
+  // 最近文件管理（最多 3 个）
   // ============================================================
 
-  async selectAndOpenFile(): Promise<void> {
-    this.addLog('📂 选择文件...')
+  async loadRecentFiles(): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(getContext(this), 'ofd_config')
+      const data = await prefs.get('recent_files', '[]') as string
+      this.recentFiles = JSON.parse(data) as RecentFile[]
+      if (this.recentFiles.length > 3) {
+        this.recentFiles = this.recentFiles.slice(0, 3)
+      }
+    } catch (e) {
+      this.recentFiles = []
+    }
+  }
+
+  async saveRecentFile(fileName: string, fileUri: string): Promise<void> {
+    try {
+      const filteredList: RecentFile[] = this.recentFiles.filter((f: RecentFile) => f.uri !== fileUri)
+      const newList: RecentFile[] = [
+        { name: fileName, uri: fileUri },
+        ...filteredList
+      ]
+
+      if (newList.length > 3) {
+        newList.length = 3
+      }
+      this.recentFiles = newList
+
+      const prefs = await preferences.getPreferences(getContext(this), 'ofd_config')
+      await prefs.put('recent_files', JSON.stringify(newList))
+      await prefs.flush()
+    } catch (e) {
+      console.error('[Index] 保存最近文件失败:', e)
+    }
+  }
+
+  // ============================================================
+  // 健康检查（静默）
+  // ============================================================
+
+  async checkHealth(): Promise<void> {
+    try {
+      const result = await this.api.health()
+      console.info('[Index] 健康检查通过: ' + result)
+    } catch (e) {
+      console.warn('[Index] 健康检查失败:', e)
+    }
+  }
+
+  // ============================================================
+  // 打开文件
+  // ============================================================
+
+  async openFile(): Promise<void> {
     this.isLoading = true
 
     try {
-      const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker()
-      const uris: Array<string> = await documentPicker.select()
+      const documentPicker = new picker.DocumentViewPicker()
+      const uris = await documentPicker.select()
 
       if (!uris || uris.length === 0) {
-        this.addLog('⚠️ 用户取消选择')
-        this.testResult = '已取消选择文件'
         this.isLoading = false
         return
       }
 
-      this.fileUri = uris[0]
-      this.fileName = this.fileUri.substring(this.fileUri.lastIndexOf('/') + 1) || 'doc.ofd'
-      this.addLog('📄 选择文件: ' + this.fileName)
+      const fileUri: string = uris[0]
+      const fileName: string = decodeFileNameFromUri(fileUri)
 
-      if (!isOfdFile(this.fileName) && !isPdfFile(this.fileName)) {
-        throw new Error('请选择 .ofd 或 .pdf 文件')
-      }
+      await this.openDocument(fileUri, fileName)
 
-      this.testResult = '⏳ 正在解析 ' + this.fileName + '...'
-
-      if (isPdfFile(this.fileName)) {
-        await this.docManager.openPdf(this.fileUri, this.fileName)
-      } else {
-        await this.docManager.openOfd(this.fileUri, this.fileName)
-      }
-
-      this.fileId = this.state.fileId
-
-      this.testResult =
-        '✅ 解析成功！\n' +
-          '📄 文件名：' + this.fileName + '\n' +
-          '🆔 fileId：' + this.fileId + '\n' +
-          '📑 总页数：' + String(this.state.getPageCount()) + '\n' +
-          '📌 标题：' + this.state.title
-
-      this.addLog('✅ 解析成功: fileId=' + this.fileId + ', 页数=' + String(this.state.getPageCount()))
     } catch (err) {
       const error: BusinessError = err as BusinessError
-      this.testResult = '❌ 解析失败：\n' + (error.message || String(err))
-      this.addLog('❌ 解析失败: ' + (error.message || String(err)))
+      console.error('[Index] 打开文件失败:', error.message || String(err))
     } finally {
       this.isLoading = false
     }
   }
 
-  // ============================================================
-  // 3. API 测试模式
-  // ============================================================
-
-  toggleTestMode(): void {
-    this.testMode = !this.testMode
-    if (this.testMode) {
-      this.testResult = '🧪 API 测试模式已开启\n选择要测试的接口...'
-    } else {
-      this.testResult = '已退出测试模式'
-    }
-  }
-
-  apiAddResult(name: string, status: string, message: string): void {
-    const timestamp: string = new Date().toLocaleTimeString()
-    const icon: string = status === 'success' ? '✅' : '❌'
-    this.apiTestResults.unshift('[' + timestamp + '] ' + icon + ' ' + name + ': ' + message)
-    if (this.apiTestResults.length > 20) {
-      this.apiTestResults.pop()
-    }
-    this.testResult = '📋 测试结果：\n' + this.apiTestResults.join('\n')
-    this.addLog(name + ': ' + message)
-  }
-
-  // #5 获取单页批注
-  async apiTestGetPageAnnotations(): Promise<void> {
-    if (!this.fileId) {
-      this.apiAddResult('GET /annotations', 'error', '请先解析文件获取 fileId')
-      return
-    }
+  async openDocument(fileUri: string, fileName: string): Promise<void> {
     try {
-      const data: AnnotationDTO[] = await this.api.getPageAnnotations(this.fileId, 0)
-      this.apiAddResult('GET /annotations', 'success', '第1页有 ' + data.length + ' 条批注')
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('GET /annotations', 'error', error.message || String(err))
-    }
-  }
-
-  // pages/Index.ets
-
-  /**
-   * #6 GET /{fileId}/annotations/all
-   * 获取全部批注
-   */
-  async apiTestGetAllAnnotations(): Promise<void> {
-    if (!this.fileId) {
-      this.apiAddResult('GET /annotations/all', 'error', '请先解析文件获取 fileId')
-      return
-    }
-    try {
-      const data: Record<number, AnnotationDTO[]> = await this.api.getAllAnnotations(this.fileId)
-      let total: number = 0
-      const pageKeys: string[] = Object.keys(data)
-      for (const key of pageKeys) {
-        const pageData: AnnotationDTO[] | undefined = data[Number(key)]
-        if (pageData) {
-          total += pageData.length
-        }
+      // 确保文件名已解码（安全保护）
+      let decodedName: string = fileName
+      try {
+        decodedName = decodeURIComponent(fileName)
+      } catch {
+        decodedName = fileName
       }
-      this.apiAddResult('GET /annotations/all', 'success', '共 ' + String(total) + ' 条批注，分布在 ' + String(pageKeys.length) + ' 页')
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('GET /annotations/all', 'error', error.message || String(err))
-    }
-  }
-  // #7 新增批注
-  async apiTestPostAnnotation(): Promise<void> {
-    if (!this.fileId) {
-      this.apiAddResult('POST /annotations', 'error', '请先解析文件获取 fileId')
-      return
-    }
-    try {
-      const data: AnnotationDTO = await this.api.postAnnotation(this.fileId, {
-        type: 'STICKYNOTE',
-        pageIndex: 0,
-        x: 20,
-        y: 30,
-        width: 40,
-        height: 30,
-        content: '测试批注',
-        color: '#FFF59D',
-        opacity: 0.9
-      })
-      this.apiAddResult('POST /annotations', 'success', '批注ID=' + (data.id || '未知'))
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('POST /annotations', 'error', error.message || String(err))
-    }
-  }
 
-  // #17 导出 OFD
-  async apiTestExportOfd(): Promise<void> {
-    if (!this.fileId) {
-      this.apiAddResult('GET /export', 'error', '请先解析文件获取 fileId')
-      return
-    }
-    try {
-      const data: ArrayBuffer = await this.api.exportWithAnnotations(this.fileId)
-      this.apiAddResult('GET /export', 'success', '导出成功，大小=' + data.byteLength + ' bytes')
+      if (isPdfFile(decodedName)) {
+        await this.docManager.openPdf(fileUri, decodedName)
+      } else if (isOfdFile(decodedName)) {
+        await this.docManager.openOfd(fileUri, decodedName)
+      } else {
+        throw new Error('不支持的文件格式')
+      }
+
+      await this.saveRecentFile(decodedName, fileUri)
+      router.pushUrl({ url: 'pages/EditorPage' })
+
     } catch (err) {
       const error: BusinessError = err as BusinessError
-      this.apiAddResult('GET /export', 'error', error.message || String(err))
-    }
-  }
-
-  // #18 导出 PDF
-  async apiTestExportPdf(): Promise<void> {
-    if (!this.fileId) {
-      this.apiAddResult('POST /export-pdf', 'error', '请先解析文件获取 fileId')
-      return
-    }
-    try {
-      const data: ArrayBuffer = await this.api.exportPdf(this.fileId)
-      this.apiAddResult('POST /export-pdf', 'success', '导出成功，大小=' + data.byteLength + ' bytes')
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('POST /export-pdf', 'error', error.message || String(err))
-    }
-  }
-
-  // #24 OFD → PDF
-  async apiTestToPdf(): Promise<void> {
-    if (!this.fileUri) {
-      this.apiAddResult('POST /to-pdf', 'error', '请先选择并解析文件')
-      return
-    }
-    try {
-      const data: ArrayBuffer = await this.api.toPdf(this.fileUri, this.fileName)
-      this.apiAddResult('POST /to-pdf', 'success', '转换成功，大小=' + data.byteLength + ' bytes')
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('POST /to-pdf', 'error', error.message || String(err))
-    }
-  }
-
-  // #26 OFD → Word
-  async apiTestOfdToWord(): Promise<void> {
-    if (!this.fileUri || !isOfdFile(this.fileName)) {
-      this.apiAddResult('POST /ofd-to-word', 'error', '请先选择 OFD 文件')
-      return
-    }
-    try {
-      const data: ArrayBuffer = await this.api.ofdToWord(this.fileUri, this.fileName)
-      this.apiAddResult('POST /ofd-to-word', 'success', '转换成功，大小=' + data.byteLength + ' bytes')
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('POST /ofd-to-word', 'error', error.message || String(err))
-    }
-  }
-
-  // #19 合并 OFD
-  async apiTestMergeOfd(): Promise<void> {
-    this.apiAddResult('POST /merge', 'error', '请使用 Apifox 测试合并功能（需要多个文件）')
-  }
-
-  // #32 验证签章
-  async apiTestVerifySignature(): Promise<void> {
-    if (!this.fileUri) {
-      this.apiAddResult('POST /verify-signature', 'error', '请先选择并解析文件')
-      return
-    }
-    try {
-      const data = await this.api.verifySignature(this.fileUri, this.fileName)
-      this.apiAddResult('POST /verify-signature', 'success', 'signed=' + data.signed + ', valid=' + data.valid)
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('POST /verify-signature', 'error', error.message || String(err))
-    }
-  }
-
-  // #34 添加水印
-  async apiTestWatermark(): Promise<void> {
-    if (!this.fileUri) {
-      this.apiAddResult('POST /watermark-ofd', 'error', '请先选择并解析文件')
-      return
-    }
-    try {
-      const data: ArrayBuffer = await this.api.watermarkOfd({
-        fileUri: this.fileUri,
-        fileName: this.fileName,
-        text: '测试水印',
-        opacity: 0.5
-      })
-      this.apiAddResult('POST /watermark-ofd', 'success', '水印添加成功，大小=' + data.byteLength + ' bytes')
-    } catch (err) {
-      const error: BusinessError = err as BusinessError
-      this.apiAddResult('POST /watermark-ofd', 'error', error.message || String(err))
+      console.error('[Index] 打开文档失败:', error.message || String(err))
+      throw new Error(error.message || String(err))
     }
   }
 
   // ============================================================
-  // 日志管理
+  // 设置对话框
   // ============================================================
 
-  addLog(message: string): void {
-    const timestamp: string = new Date().toLocaleTimeString()
-    this.logMessages.unshift('[' + timestamp + '] ' + message)
-    if (this.logMessages.length > 50) {
-      this.logMessages.pop()
-    }
+  @State showConfigDialog: boolean = false
+  @State inputServerUrl: string = ''
+
+  showConfig(): void {
+    this.inputServerUrl = this.serverUrl
+    this.showConfigDialog = true
   }
 
-  // ============================================================
-  // 服务器配置
-  // ============================================================
-
-  showConfigDialog(): void {
-    this.inputUrl = this.serverUrl
-    this.showConfig = true
-  }
-
-  saveConfig(): void {
-    let url: string = this.inputUrl.trim()
+  async saveConfig(): Promise<void> {
+    let url: string = this.inputServerUrl.trim()
     if (url.endsWith('/')) {
       url = url.slice(0, -1)
     }
     this.serverUrl = url
     this.api.setBaseUrl(url)
     this.docManager = new DocumentManager()
-    this.showConfig = false
-    this.testResult = '✅ 服务器地址已更新：\n' + url
-    this.addLog('🔧 地址已更新: ' + url)
+    await this.saveServerUrl(url)
+    this.showConfigDialog = false
+    this.checkHealth()
   }
 
   // ============================================================
-  // UI 构建
+  // 构建 UI
   // ============================================================
 
   build() {
     Stack() {
+      // ----- 背景 -----
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#F8FBFF')
+
       Column() {
-        // 标题 + 模式切换
-        Row() {
-          Text(this.testMode ? '🧪 API 测试模式' : '📄 OFD Studio 测试')
-            .fontSize(24)
+
+        Blank()
+          .layoutWeight(1)
+
+        // ----- Logo 和标题 -----
+        Column() {
+          Column() {
+            Text('📄')
+              .fontSize(56)
+          }
+          .width(100)
+          .height(100)
+          .backgroundColor('rgba(0,122,255,0.10)')
+          .borderRadius(28)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+
+          Text('OFD Studio')
+            .fontSize(34)
             .fontWeight(FontWeight.Bold)
+            .fontColor('#1A1A2E')
+            .margin({ top: 16 })
 
-          Button(this.testMode ? '📄 切换首页' : '🧪 API测试')
-            .fontSize(14)
-            .height(36)
-            .backgroundColor(this.testMode ? '#FF6B6B' : '#007AFF')
-            .onClick(() => { this.toggleTestMode() })
-        }
-        .width('95%')
-        .justifyContent(FlexAlign.SpaceBetween)
-        .margin({ top: 16, bottom: 8 })
-
-        // 服务器地址
-        Row() {
-          Text('🌐 ' + this.serverUrl)
-            .fontSize(12)
-            .fontColor('#666666')
-            .width('70%')
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('⚙️')
-            .width(36)
-            .height(36)
+          Text('鸿蒙版式文档编辑器')
             .fontSize(16)
-            .onClick(() => { this.showConfigDialog() })
+            .fontColor('#8888AA')
+            .margin({ top: 4 })
         }
-        .width('95%')
-        .justifyContent(FlexAlign.SpaceBetween)
-        .margin({ bottom: 8 })
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
 
-        // 结果显示
-        Text(this.testResult)
-          .fontSize(this.testMode ? 12 : 16)
-          .fontColor(
-            this.testResult.includes('✅') ? '#00AA00' :
-              this.testResult.includes('❌') ? '#FF0000' :
-                this.testResult.includes('⏳') ? '#FF8800' :
-                  '#333333'
-          )
-          .padding(12)
-          .width('95%')
-          .constraintSize({ minHeight: this.testMode ? 150 : 100 })
-          .backgroundColor('#F5F5F5')
-          .borderRadius(8)
-          .textAlign(TextAlign.Start)
-          .lineHeight(24)
-          .margin({ bottom: 8 })
+        // ----- 打开按钮 -----
+        Button(this.isLoading ? '打开中...' : '📂 打开 OFD/PDF 文件')
+          .width('85%')
+          .height(56)
+          .fontSize(18)
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor('#007AFF')
+          .borderRadius(16)
+          .shadow({
+            radius: 16,
+            color: 'rgba(0,122,255,0.30)',
+            offsetX: 0,
+            offsetY: 6
+          })
+          .enabled(!this.isLoading)
+          .onClick(() => {
+            this.openFile()
+          })
+          .margin({ top: 48 })
 
-        // === 普通模式按钮 ===
-        if (!this.testMode) {
-          Column({ space: 8 }) {
-            Button(this.isLoading ? '测试中...' : '🔌 1. 健康检查')
-              .width('90%')
-              .height(44)
-              .fontSize(16)
-              .enabled(!this.isLoading)
-              .onClick(() => { this.testHealth() })
+        // ----- 最近文件列表（最多 3 个，点击直接打开） -----
+        if (this.recentFiles.length > 0) {
+          Column() {
+            Row() {
+              Text('📋 最近打开')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#666688')
+            }
+            .width('85%')
+            .margin({ top: 28, bottom: 10 })
 
-            Button(this.isLoading ? '测试中...' : '📂 2. 选择文件解析')
-              .width('90%')
-              .height(44)
-              .fontSize(16)
-              .enabled(!this.isLoading)
-              .onClick(() => { this.selectAndOpenFile() })
-
-            Button('📋 查看日志 (' + this.logMessages.length + ')')
-              .width('90%')
-              .height(44)
-              .fontSize(16)
-              .onClick(() => {
-                if (this.logMessages.length === 0) {
-                  this.testResult = '📭 暂无日志'
-                } else {
-                  this.testResult = '📋 最近日志：\n' + this.logMessages.join('\n')
+            Column({ space: 6 }) {
+              ForEach(this.recentFiles, (item: RecentFile) => {
+                Row() {
+                  Text('📄')
+                    .fontSize(18)
+                  Text('  ' + item.name)
+                    .fontSize(14)
+                    .fontColor('#333344')
+                    .layoutWeight(1)
+                  Text('→')
+                    .fontSize(14)
+                    .fontColor('#CCCCCC')
                 }
-              })
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                .backgroundColor('#FFFFFF')
+                .borderRadius(10)
+                .shadow({
+                  radius: 4,
+                  color: 'rgba(0,0,0,0.04)',
+                  offsetX: 0,
+                  offsetY: 2
+                })
+                .onClick(async () => {
+                  this.isLoading = true
+                  try {
+                    await this.openDocument(item.uri, item.name)
+                  } catch (err) {
+                    // 打开失败时，从最近列表中移除
+                    this.recentFiles = this.recentFiles.filter((f: RecentFile) => f.uri !== item.uri)
+                    const prefs = await preferences.getPreferences(getContext(this), 'ofd_config')
+                    await prefs.put('recent_files', JSON.stringify(this.recentFiles))
+                    await prefs.flush()
+                  } finally {
+                    this.isLoading = false
+                  }
+                })
+              }, (item: RecentFile, index: number) => item.uri + index)
+            }
+            .width('85%')
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
         }
 
-        // === API 测试模式按钮 ===
-        if (this.testMode) {
-          Column({ space: 4 }) {
-            Text('📌 批注 API (需要先解析文件)')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .width('90%')
-              .textAlign(TextAlign.Start)
-              .margin({ top: 4, bottom: 2 })
+        Blank()
+          .layoutWeight(1)
 
-            Row({ space: 4 }) {
-              Button('GET /annotations')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestGetPageAnnotations() })
-              Button('GET /annotations/all')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestGetAllAnnotations() })
-            }
-            .width('95%')
-
-            Row({ space: 4 }) {
-              Button('POST /annotations')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestPostAnnotation() })
-              Button('GET /export')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestExportOfd() })
-            }
-            .width('95%')
-
-            Text('📌 导出/转换 (需要先解析文件)')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .width('90%')
-              .textAlign(TextAlign.Start)
-              .margin({ top: 4, bottom: 2 })
-
-            Row({ space: 4 }) {
-              Button('POST /export-pdf')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestExportPdf() })
-              Button('POST /to-pdf')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestToPdf() })
-            }
-            .width('95%')
-
-            Row({ space: 4 }) {
-              Button('OFD→Word')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestOfdToWord() })
-              Button('验签')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestVerifySignature() })
-            }
-            .width('95%')
-
-            Row({ space: 4 }) {
-              Button('水印')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestWatermark() })
-              Button('合并(需多文件)')
-                .fontSize(12)
-                .height(32)
-                .layoutWeight(1)
-                .onClick(() => { this.apiTestMergeOfd() })
-            }
-            .width('95%')
-
-            Button('🗑️ 清空测试结果')
-              .fontSize(12)
-              .height(32)
-              .width('95%')
-              .backgroundColor('#FF6B6B')
-              .onClick(() => {
-                this.apiTestResults = []
-                this.testResult = '🧪 测试结果已清空'
-              })
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Center)
-        }
-
-        // 底部提示
-        Text('💡 ' + (this.testMode ? '点击按钮测试对应 API' : '先点 健康检查，再点 选择文件解析'))
-          .fontSize(11)
-          .fontColor('#999999')
-          .margin({ top: 8 })
-          .textAlign(TextAlign.Center)
-          .width('90%')
+        // ----- 底部版本信息 -----
+        Text('v1.0 · 支持 OFD/PDF 打开与批注')
+          .fontSize(12)
+          .fontColor('#CCCCDD')
+          .margin({ bottom: 24 })
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 8, right: 8 })
-      .justifyContent(FlexAlign.Start)
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: 16, right: 16 })
 
-      // 配置对话框
-      if (this.showConfig) {
+      // ----- 设置对话框 -----
+      if (this.showConfigDialog) {
         this.buildConfigDialog()
       }
     }
@@ -544,24 +363,33 @@ struct Index {
     .height('100%')
   }
 
+  // ============================================================
+  // 设置对话框
+  // ============================================================
+
   @Builder
   buildConfigDialog() {
     Column() {
+      // 遮罩
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(0,0,0,0.5)')
-        .onClick(() => { this.showConfig = false })
+        .backgroundColor('rgba(0,0,0,0.45)')
+        .onClick(() => {
+          this.showConfigDialog = false
+        })
 
+      // 对话框内容
       Column() {
         Text('⚙️ 服务器配置')
           .fontSize(20)
           .fontWeight(FontWeight.Medium)
+          .fontColor('#1A1A2E')
           .margin({ bottom: 16 })
 
         Text('当前地址')
-          .fontSize(14)
-          .fontColor('#666666')
+          .fontSize(13)
+          .fontColor('#8888AA')
           .width('100%')
           .textAlign(TextAlign.Start)
 
@@ -570,46 +398,66 @@ struct Index {
           .fontColor('#007AFF')
           .padding(10)
           .width('100%')
-          .backgroundColor('#F0F0F0')
-          .borderRadius(4)
+          .backgroundColor('#F0F4FF')
+          .borderRadius(8)
           .margin({ bottom: 12 })
 
         Text('新地址')
-          .fontSize(14)
-          .fontColor('#666666')
+          .fontSize(13)
+          .fontColor('#8888AA')
           .width('100%')
           .textAlign(TextAlign.Start)
 
-        TextInput({ text: this.inputUrl, placeholder: '输入服务器地址' })
+        TextInput({ text: this.inputServerUrl, placeholder: '输入服务器地址' })
           .width('100%')
           .height(40)
           .fontSize(14)
-          .onChange((value: string) => { this.inputUrl = value })
+          .onChange((value: string) => {
+            this.inputServerUrl = value
+          })
 
         Text('格式：http://IP:端口/api/ofd')
-          .fontSize(12)
-          .fontColor('#999999')
+          .fontSize(11)
+          .fontColor('#CCCCDD')
           .width('100%')
           .textAlign(TextAlign.Start)
-          .margin({ top: 4, bottom: 16 })
+          .margin({ top: 4, bottom: 20 })
 
-        Row({ space: 16 }) {
+        Row({ space: 12 }) {
           Button('取消')
-            .width('40%')
-            .onClick(() => { this.showConfig = false })
+            .width('42%')
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#F0F0F5')
+            .fontColor('#555577')
+            .borderRadius(10)
+            .onClick(() => {
+              this.showConfigDialog = false
+            })
 
           Button('保存')
-            .width('40%')
+            .width('42%')
+            .height(40)
+            .fontSize(15)
             .backgroundColor('#007AFF')
-            .onClick(() => { this.saveConfig() })
+            .borderRadius(10)
+            .shadow({
+              radius: 8,
+              color: 'rgba(0,122,255,0.25)',
+              offsetX: 0,
+              offsetY: 4
+            })
+            .onClick(() => {
+              this.saveConfig()
+            })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
       }
-      .width('85%')
-      .padding(24)
+      .width('88%')
+      .padding(28)
       .backgroundColor('#FFFFFF')
-      .borderRadius(12)
+      .borderRadius(20)
       .margin({ top: '25%' })
     }
     .width('100%')
