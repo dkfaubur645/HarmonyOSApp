@@ -4,9 +4,7 @@
     "type": "entry",
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
-    "deviceTypes": [
-      "phone"
-    ],
+    "deviceTypes": ["phone", "tablet"],
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET"
