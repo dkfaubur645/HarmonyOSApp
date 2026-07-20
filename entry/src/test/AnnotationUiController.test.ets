@@ -41,6 +41,7 @@ export default function annotationUiControllerTest() {
       const controller: AnnotationUiController = new AnnotationUiController()
       let rejectedWidth: boolean = false
       let rejectedOpacity: boolean = false
+      let rejectedColor: boolean = false
       try {
         controller.setLineWidth(0)
       } catch (error) {
@@ -51,8 +52,19 @@ export default function annotationUiControllerTest() {
       } catch (error) {
         rejectedOpacity = true
       }
+      try {
+        controller.setColor('red')
+      } catch (error) {
+        rejectedColor = true
+      }
       expect(rejectedWidth).assertTrue()
       expect(rejectedOpacity).assertTrue()
+      expect(rejectedColor).assertTrue()
+
+      controller.setOpacity(0)
+      expect(controller.getConfig().opacity).assertEqual(0)
+      controller.setOpacity(1)
+      expect(controller.getConfig().opacity).assertEqual(1)
     })
 
     it('filtersByPageTypeKeywordAndVisibility', 0, () => {
@@ -64,6 +76,7 @@ export default function annotationUiControllerTest() {
       expect(controller.filterAnnotations(source, undefined, undefined, '第一').length).assertEqual(1)
       controller.setShowHidden(true)
       expect(controller.filterAnnotations(source).length).assertEqual(3)
+      expect(controller.isShowHidden()).assertTrue()
     })
 
     it('tracksSelectedAnnotation', 0, () => {
