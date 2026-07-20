@@ -3,6 +3,7 @@ import annotationManagerTest from './AnnotationManager.test';
 import annotationUiControllerTest from './AnnotationUiController.test';
 import annotationRenderEngineTest from './AnnotationRenderEngine.test';
 import exportConvertManagerTest from './ExportConvertManager.test';
+import documentToolsManagerTest from './DocumentToolsManager.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -10,4 +11,5 @@ export default function testsuite() {
   annotationUiControllerTest();
   annotationRenderEngineTest();
   exportConvertManagerTest();
+  documentToolsManagerTest();
 }
