@@ -4,6 +4,7 @@ import annotationUiControllerTest from './AnnotationUiController.test';
 import annotationRenderEngineTest from './AnnotationRenderEngine.test';
 import exportConvertManagerTest from './ExportConvertManager.test';
 import documentToolsManagerTest from './DocumentToolsManager.test';
+import signWatermarkManagerTest from './SignWatermarkManager.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -12,4 +13,5 @@ export default function testsuite() {
   annotationRenderEngineTest();
   exportConvertManagerTest();
   documentToolsManagerTest();
+  signWatermarkManagerTest();
 }
