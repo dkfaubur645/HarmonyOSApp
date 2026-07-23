@@ -10,6 +10,8 @@ export struct PageCanvas {
   @Prop pageIndex: number = 0
   @Prop annotations: AnnotationDTO[] = []
   @Prop selectedAnnotationId: string = ''
+  @Prop translateX: number = 0
+  @Prop translateY: number = 0
 
   @State canvasWidth: number = 0
   @State canvasHeight: number = 0
@@ -45,7 +47,7 @@ export struct PageCanvas {
       console.warn('[PageCanvas] Canvas 尺寸无效')
       return
     }
-    RenderUtil.renderPage(this.context, this.page, this.zoom)
+    RenderUtil.renderPage(this.context, this.page, this.zoom, this.translateX, this.translateY)
     this.renderAnnotations()
   }
 
@@ -53,7 +55,7 @@ export struct PageCanvas {
     if (this.annotations.length === 0) {
       return
     }
-    const viewport: AnnotationRenderViewport = new AnnotationRenderViewport(this.zoom, 0, 0)
+    const viewport: AnnotationRenderViewport = new AnnotationRenderViewport(this.zoom, this.translateX, this.translateY)
     this.annotationRenderer.draw(
       this.context, this.annotations, this.pageIndex, viewport, this.selectedAnnotationId)
   }

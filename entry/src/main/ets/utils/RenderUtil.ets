@@ -22,7 +22,9 @@ export class RenderUtil {
   static renderPage(
     ctx: CanvasRenderingContext2D,
     page: PageDTO,
-    zoom: number = 1.0
+    zoom: number = 1.0,
+    translateX: number = 0,
+    translateY: number = 0
   ): void {
     const canvasWidth = ctx.width ?? 0
     const canvasHeight = ctx.height ?? 0
@@ -31,55 +33,61 @@ export class RenderUtil {
       return
     }
 
-    // ===== 1. 计算页面实际尺寸 =====
     const pageWidthMm = page.width || 210
     const pageHeightMm = page.height || 297
 
     const pagePxWidth = mmToPx(pageWidthMm)
+    const pagePxHeight = mmToPx(pageHeightMm)
     const baseScale = canvasWidth / pagePxWidth
     const finalScale = baseScale * zoom
 
-    // ✅ 页面实际渲染尺寸
-    const renderWidth = canvasWidth                    // 宽度填满
-    const renderHeight = mmToPx(pageHeightMm) * finalScale  // 高度等比
+    const renderWidth = pagePxWidth * finalScale
+    const renderHeight = pagePxHeight * finalScale
 
-    // ✅ 偏移量：让页面居中显示（如果有富余空间）
-    const offsetX = 0
-    const offsetY = (canvasHeight - renderHeight) / 2  // 垂直居中
+    const centerOffsetX = (canvasWidth - renderWidth) / 2
+    const centerOffsetY = (canvasHeight - renderHeight) / 2
 
-    // ===== 2. 清空 =====
+    const finalOffsetX = centerOffsetX + translateX
+    const finalOffsetY = centerOffsetY + translateY
+
     ctx.clearRect(0, 0, canvasWidth, canvasHeight)
 
-    // ===== 3. 灰色背景 =====
     ctx.fillStyle = '#E8E8E8'
     ctx.fillRect(0, 0, canvasWidth, canvasHeight)
 
-    // ===== 4. 白色页面 =====
     ctx.fillStyle = '#FFFFFF'
-    ctx.fillRect(offsetX, offsetY, renderWidth, renderHeight)
+    ctx.fillRect(finalOffsetX, finalOffsetY, renderWidth, renderHeight)
 
     ctx.strokeStyle = '#CCCCCC'
     ctx.lineWidth = 1
-    ctx.strokeRect(offsetX, offsetY, renderWidth, renderHeight)
+    ctx.strokeRect(finalOffsetX, finalOffsetY, renderWidth, renderHeight)
 
-    // ===== 5. 渲染元素 =====
-    const converter = new CoordinateConverter(finalScale, offsetX, offsetY)
+    const converter = new CoordinateConverter(finalScale, finalOffsetX, finalOffsetY)
 
     if (page.elements) {
       for (const element of page.elements) {
-        RenderUtil.renderElement(ctx, element, converter)
+        const elementX = converter.mmToPx(element.x ?? 0) + finalOffsetX
+        const elementY = converter.mmToPx(element.y ?? 0) + finalOffsetY
+        const elementW = converter.mmToPx(element.width ?? 0)
+        const elementH = converter.mmToPx(element.height ?? 0)
+
+        if (elementX + elementW >= 0 &&
+            elementX <= canvasWidth &&
+            elementY + elementH >= 0 &&
+            elementY <= canvasHeight) {
+          RenderUtil.renderElement(ctx, element, converter)
+        }
       }
     }
 
-    // ===== 6. 页码 =====
     ctx.fillStyle = '#CCCCCC'
     ctx.font = '12px sans-serif'
     ctx.textAlign = 'end'
     ctx.textBaseline = 'bottom'
     ctx.fillText(
       `${page.pageIndex + 1}`,
-      offsetX + renderWidth - 16,
-      offsetY + renderHeight - 16
+      finalOffsetX + renderWidth - 16,
+      finalOffsetY + renderHeight - 16
     )
     ctx.textAlign = 'start'
     ctx.textBaseline = 'alphabetic'

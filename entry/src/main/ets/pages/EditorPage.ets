@@ -70,9 +70,12 @@ struct EditorPage {
   @State isAnnotationPanelOpen: boolean = false
   @State isAnnotationToolbarOpen: boolean = false
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
+  @State translateX: number = 0
+  @State isDragging: boolean = false
+  private startX: number = 0
+  private startTranslateX: number = 0
   private dataSource: PageDataSource = new PageDataSource([])
 
-  // List 的滚动控制器
   private listScroller: Scroller = new Scroller()
 
   aboutToAppear(): void {
@@ -148,21 +151,87 @@ struct EditorPage {
   }
 
   // ============================================================
+  // 水平平移相关方法
+  // ============================================================
+
+  private getMaxTranslateX(): number {
+    const currentPage = this.dataSource.getData(this.currentPageIndex)
+    if (!currentPage) {
+      return 0
+    }
+    const pageWidthMm = currentPage.width || 210
+    const pagePxWidth = mmToPx(pageWidthMm) * this.zoom
+    const screenWidth = this.canvasWidth || 360
+    return Math.max(0, (pagePxWidth - screenWidth) / 2)
+  }
+
+  private getMinTranslateX(): number {
+    return -this.getMaxTranslateX()
+  }
+
+  private clampTranslateX(value: number): number {
+    const min = this.getMinTranslateX()
+    const max = this.getMaxTranslateX()
+    if (value < min) {
+      return min + (value - min) * 0.3
+    }
+    if (value > max) {
+      return max + (value - max) * 0.3
+    }
+    return value
+  }
+
+  onTouchStart(event: TouchEvent): void {
+    if (this.zoom <= 1.0) {
+      return
+    }
+    this.isDragging = true
+    this.startX = event.touches[0].x
+    this.startTranslateX = this.translateX
+  }
+
+  onTouchMove(event: TouchEvent): void {
+    if (!this.isDragging || this.zoom <= 1.0) {
+      return
+    }
+    const deltaX = event.touches[0].x - this.startX
+    const newTranslateX = this.startTranslateX + deltaX
+    this.translateX = this.clampTranslateX(newTranslateX)
+  }
+
+  onTouchEnd(event: TouchEvent): void {
+    if (!this.isDragging) {
+      return
+    }
+    this.isDragging = false
+    const min = this.getMinTranslateX()
+    const max = this.getMaxTranslateX()
+    if (this.translateX < min) {
+      this.translateX = min
+    } else if (this.translateX > max) {
+      this.translateX = max
+    }
+  }
+
+  // ============================================================
   // Toolbar 事件处理
   // ============================================================
 
   handleZoomIn(): void {
     this.zoom = Math.min(3.0, this.zoom + 0.25)
+    this.translateX = 0
     console.info('[EditorPage] 缩放: ' + (this.zoom * 100).toFixed(0) + '%')
   }
 
   handleZoomOut(): void {
     this.zoom = Math.max(0.5, this.zoom - 0.25)
+    this.translateX = 0
     console.info('[EditorPage] 缩放: ' + (this.zoom * 100).toFixed(0) + '%')
   }
 
   handleResetZoom(): void {
     this.zoom = 1.0
+    this.translateX = 0
     console.info('[EditorPage] 重置缩放')
   }
 
@@ -360,7 +429,8 @@ struct EditorPage {
                     zoom: this.zoom,
                     pageIndex: index,
                     annotations: this.annotations.filter(a => a.pageIndex === index),
-                    selectedAnnotationId: this.selectedAnnotationId
+                    selectedAnnotationId: this.selectedAnnotationId,
+                    translateX: this.translateX
                   })
                     .width('100%')
                     .height(this.calcPageHeight(page))
@@ -376,8 +446,19 @@ struct EditorPage {
             if (start !== this.currentPageIndex) {
               this.currentPageIndex = start
               this.state.goToPage(start)
+              this.translateX = 0
               console.info('[EditorPage] 滚动到第 ' + (start + 1) + ' 页')
             }
+          })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.onTouchStart(event)
+            } else if (event.type === TouchType.Move) {
+              this.onTouchMove(event)
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.onTouchEnd(event)
+            }
+            return this.isDragging
           })
         } else {
           Column() {
@@ -386,7 +467,8 @@ struct EditorPage {
               zoom: this.zoom,
               pageIndex: this.currentPageIndex,
               annotations: this.annotations.filter(a => a.pageIndex === this.currentPageIndex),
-              selectedAnnotationId: this.selectedAnnotationId
+              selectedAnnotationId: this.selectedAnnotationId,
+              translateX: this.translateX
             })
               .width('100%')
               .height(this.calcPageHeight(this.dataSource.getData(this.currentPageIndex)))
@@ -395,6 +477,16 @@ struct EditorPage {
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.onTouchStart(event)
+            } else if (event.type === TouchType.Move) {
+              this.onTouchMove(event)
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.onTouchEnd(event)
+            }
+            return this.isDragging
+          })
         }
 
         if (this.isAnnotationToolbarOpen) {
