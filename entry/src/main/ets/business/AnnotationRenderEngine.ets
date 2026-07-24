@@ -184,7 +184,7 @@ export class AnnotationRenderEngine {
 
   private parsePathPoints(pathPoints: string | undefined,
     converter: AnnotationCoordinateConverter): AnnotationRenderPoint[] {
-    if (pathPoints === undefined || pathPoints.trim().length === 0) {
+    if (typeof pathPoints !== 'string' || pathPoints.trim().length === 0) {
       return []
     }
     try {

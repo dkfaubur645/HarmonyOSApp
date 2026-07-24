@@ -41,7 +41,7 @@ export struct AnnotationPanel {
   }
 
   private contentSummary(annotation: AnnotationDTO): string {
-    if (annotation.content !== undefined && annotation.content.trim().length > 0) {
+    if (typeof annotation.content === 'string' && annotation.content.trim().length > 0) {
       return annotation.content
     }
     return '位于第 ' + String(annotation.pageIndex + 1) + ' 页'

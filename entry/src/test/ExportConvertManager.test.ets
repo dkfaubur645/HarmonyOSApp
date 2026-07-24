@@ -6,6 +6,14 @@ import {
   ExportConvertResult
 } from '../main/ets/model/ExportConvertTypes'
 import { MemoryExportConvertApi } from './MemoryExportConvertApi'
+import { ExportManager } from '../main/ets/business/ExportManager'
+import { OfdApi } from '../main/ets/api/OfdApi'
+
+class AnnotationExportOfdApi extends OfdApi {
+  async exportWithAnnotations(fileId: string): Promise<ArrayBuffer> {
+    return new ArrayBuffer(16)
+  }
+}
 
 class ConversionCase {
   source: ConvertibleDocumentFormat
@@ -71,6 +79,12 @@ export default function exportConvertManagerTest() {
         rejected = true
       }
       expect(rejected).assertTrue()
+    })
+
+    it('exportsOfdWithAnnotations', 0, async () => {
+      const manager: ExportManager = new ExportManager(new AnnotationExportOfdApi())
+      const data: ArrayBuffer = await manager.exportWithAnnotations('test-file')
+      expect(data.byteLength).assertEqual(16)
     })
   })
 }

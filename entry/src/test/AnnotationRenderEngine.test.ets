@@ -71,5 +71,14 @@ export default function annotationRenderEngineTest() {
       const commands: AnnotationRenderCommand[] = engine.buildPageCommands([invalid], 0)
       expect(commands[0].points.length).assertEqual(0)
     })
+
+    it('handlesNullSquigglyPathFromServer', 0, () => {
+      const squiggly: AnnotationDTO = annotation(AnnotationType.SQUIGGLY, 'null-path')
+      squiggly.pathPoints = null as unknown as string
+      const engine: AnnotationRenderEngine = new AnnotationRenderEngine()
+      const commands: AnnotationRenderCommand[] = engine.buildPageCommands([squiggly], 0)
+      expect(commands.length).assertEqual(1)
+      expect(commands[0].points.length > 1).assertTrue()
+    })
   })
 }

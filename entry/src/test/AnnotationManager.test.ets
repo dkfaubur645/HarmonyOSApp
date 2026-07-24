@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium'
-import { AnnotationApiClient } from '../main/ets/api/AnnotationApiClient'
+import { OfdApi } from '../main/ets/api/OfdApi'
+import { OfdAnnotationApiAdapter } from '../main/ets/api/OfdAnnotationApiAdapter'
 import { AnnotationFactory } from '../main/ets/business/AnnotationFactory'
 import { AnnotationManager } from '../main/ets/business/AnnotationManager'
 import { AnnotationValidator } from '../main/ets/business/AnnotationValidator'
@@ -7,6 +8,25 @@ import { AnnotationDTO, AnnotationReplyDTO, AnnotationType as OfdAnnotationType 
 import { AnnotationDraftOptions, AnnotationLinkType, AnnotationType } from '../main/ets/model/AnnotationTypes'
 import { AppState } from '../main/ets/store/AppState'
 import { MemoryAnnotationApi } from './MemoryAnnotationApi'
+
+class GroupedAnnotationOfdApi extends OfdApi {
+  async getAllAnnotations(fileId: string): Promise<Record<number, AnnotationDTO[]>> {
+    const grouped: Record<number, AnnotationDTO[]> = {}
+    grouped[0] = [
+      AnnotationFactory.create(AnnotationType.HIGHLIGHT, 0, 1, 1, 10, 2)
+    ]
+    const annotationWithoutReliablePageIndex: AnnotationDTO =
+      AnnotationFactory.create(AnnotationType.RECTANGLE, 99, 3, 4, 20, 10)
+    grouped[2] = [annotationWithoutReliablePageIndex]
+    return grouped
+  }
+
+  async postAnnotation(fileId: string, annotation: AnnotationDTO): Promise<AnnotationDTO> {
+    const created: AnnotationDTO = annotation
+    created.id = 'server-created-annotation'
+    return created
+  }
+}
 
 function optionsFor(type: OfdAnnotationType): AnnotationDraftOptions {
   switch (type) {
@@ -27,9 +47,24 @@ function optionsFor(type: OfdAnnotationType): AnnotationDraftOptions {
 
 export default function annotationManagerTest() {
   describe('AnnotationCore', () => {
-    it('normalizesAnnotationApiBaseUrl', 0, () => {
-      const api: AnnotationApiClient = new AnnotationApiClient('http://127.0.0.1:8080/api/ofd/')
-      expect(api.getBaseUrl()).assertEqual('http://127.0.0.1:8080/api/ofd')
+    it('adaptsGroupedAnnotationsFromOfdApi', 0, async () => {
+      const adapter: OfdAnnotationApiAdapter =
+        new OfdAnnotationApiAdapter(new GroupedAnnotationOfdApi())
+      const annotations: AnnotationDTO[] = await adapter.getAllAnnotations('test-file')
+      expect(annotations.length).assertEqual(2)
+      expect(annotations[0].pageIndex).assertEqual(0)
+      expect(annotations[1].pageIndex).assertEqual(2)
+    })
+
+    it('createsAnnotationThroughOfdApiAdapter', 0, async () => {
+      const adapter: OfdAnnotationApiAdapter =
+        new OfdAnnotationApiAdapter(new GroupedAnnotationOfdApi())
+      const manager: AnnotationManager = new AnnotationManager(adapter, 'test-file')
+      const request: AnnotationDTO = AnnotationFactory.create(
+        AnnotationType.RECTANGLE, 0, 10, 10, 20, 15)
+      const created: AnnotationDTO = await manager.createAnnotation(request)
+      expect(created.id).assertEqual('server-created-annotation')
+      expect(manager.getAnnotations().length).assertEqual(1)
     })
 
     it('supportsAllThirteenAnnotationTypes', 0, () => {
@@ -57,6 +92,14 @@ export default function annotationManagerTest() {
         AnnotationType.LINK, 0, 1, 1, 10, 10,
         { actionType: AnnotationLinkType.GOTO_PAGE, targetPageIndex: 2 })
       expect(link.targetPageIndex).assertEqual(2)
+
+      const textBox: AnnotationDTO = AnnotationFactory.create(
+        AnnotationType.TEXTBOX, 0, 1, 1, 20, 10, { content: '文本框内容' })
+      expect(textBox.content).assertEqual('文本框内容')
+
+      const stamp: AnnotationDTO = AnnotationFactory.create(
+        AnnotationType.STAMP, 0, 1, 1, 20, 20, { stampBase64: 'dGVzdA==' })
+      expect(stamp.stampBase64).assertEqual('dGVzdA==')
     })
 
     it('rejectsReplaceWithoutContent', 0, () => {
@@ -104,10 +147,40 @@ export default function annotationManagerTest() {
       const updated: AnnotationDTO = await manager.updateAnnotation(pageZeroId,
         AnnotationFactory.create(AnnotationType.HIGHLIGHT, 0, 1, 1, 12, 6, { opacity: 0.8 }))
       expect(updated.width).assertEqual(12)
+      updated.hidden = true
+      const hidden: AnnotationDTO = await manager.updateAnnotation(pageZeroId, updated)
+      expect(hidden.hidden).assertTrue()
+      expect(manager.getPageAnnotationsFromCache(0).length).assertEqual(0)
+      expect(manager.getPageAnnotationsFromCache(0, true).length).assertEqual(1)
 
       await manager.clearPageAnnotations(0)
       expect(manager.getAnnotations().length).assertEqual(1)
       expect(state.getAnnotations(0).length).assertEqual(0)
+    })
+
+    it('reloadsCreatedAnnotationsFromApi', 0, async () => {
+      const api: MemoryAnnotationApi = new MemoryAnnotationApi()
+      const creator = new AnnotationManager(api, 'file-reload')
+      const created: AnnotationDTO = await creator.createAnnotation(
+        AnnotationFactory.create(AnnotationType.RECTANGLE, 0, 5, 6, 20, 10))
+      const reader = new AnnotationManager(api, 'file-reload')
+      const reloaded: AnnotationDTO[] = await reader.loadAllAnnotations()
+      expect(reloaded.length).assertEqual(1)
+      expect(reloaded[0].id).assertEqual(created.id)
+    })
+
+    it('deletesOneAnnotationAndUpdatesState', 0, async () => {
+      const state: AppState = AppState.getInstance()
+      state.resetDocument()
+      state.fileId = 'file-delete'
+      const manager = new AnnotationManager(new MemoryAnnotationApi(), state.fileId, state)
+      const first: AnnotationDTO = await manager.createAnnotation(
+        AnnotationFactory.create(AnnotationType.RECTANGLE, 0, 1, 1, 10, 10))
+      await manager.createAnnotation(
+        AnnotationFactory.create(AnnotationType.CIRCLE, 0, 20, 20, 10, 10))
+      await manager.deleteAnnotation(first.id || '')
+      expect(manager.getAnnotations().length).assertEqual(1)
+      expect(state.getAnnotations(0).length).assertEqual(1)
     })
 
     it('runsReplyCrudAndSync', 0, async () => {
@@ -119,6 +192,9 @@ export default function annotationManagerTest() {
         annotationId, { content: '第一条回复', author: '用户A' })
       const replyId: string = reply.id || ''
       expect(manager.getRepliesFromCache(annotationId).length).assertEqual(1)
+      const loadedReplies: AnnotationReplyDTO[] = await manager.loadReplies(annotationId)
+      expect(loadedReplies.length).assertEqual(1)
+      expect(loadedReplies[0].id).assertEqual(replyId)
 
       await manager.updateReply(annotationId, replyId, { content: '修改后的回复' })
       expect(manager.getRepliesFromCache(annotationId)[0].content).assertEqual('修改后的回复')

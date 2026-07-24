@@ -136,11 +136,13 @@ class OfdSignWatermarkAdapter implements SignWatermarkApi {
  * 实际网络请求统一使用的 OfdApi。
  */
 export class ExportManager {
+  private readonly api: OfdApi
   private readonly convertManager: ExportConvertManager
   private readonly documentToolsManager: DocumentToolsManager
   private readonly signWatermarkManager: SignWatermarkManager
 
   constructor(api: OfdApi) {
+    this.api = api
     this.convertManager = new ExportConvertManager(new OfdExportConvertAdapter(api))
     this.documentToolsManager = new DocumentToolsManager(new OfdDocumentToolsAdapter(api))
     this.signWatermarkManager = new SignWatermarkManager(new OfdSignWatermarkAdapter(api))
@@ -152,6 +154,17 @@ export class ExportManager {
 
   supportsConversion(source: ConvertibleDocumentFormat, target: ConvertibleDocumentFormat): boolean {
     return this.convertManager.supports(source, target)
+  }
+
+  async exportWithAnnotations(fileId: string): Promise<ArrayBuffer> {
+    if (fileId.trim().length === 0) {
+      throw new Error('缺少文档 fileId，无法保存批注')
+    }
+    const data: ArrayBuffer = await this.api.exportWithAnnotations(fileId)
+    if (data.byteLength === 0) {
+      throw new Error('服务器返回了空的 OFD 文件')
+    }
+    return data
   }
 
   mergeOfd(files: DocumentFileInput[]): Promise<OfdDocumentDTO> {

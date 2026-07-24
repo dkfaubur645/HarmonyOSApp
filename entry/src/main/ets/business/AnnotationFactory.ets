@@ -32,7 +32,7 @@ export class AnnotationFactory {
   }
 
   static parsePathPoints(pathPoints: string | undefined): AnnotationPoint[] {
-    if (pathPoints === undefined || pathPoints.length === 0) {
+    if (typeof pathPoints !== 'string' || pathPoints.length === 0) {
       return []
     }
     const raw: number[][] = JSON.parse(pathPoints) as number[][]

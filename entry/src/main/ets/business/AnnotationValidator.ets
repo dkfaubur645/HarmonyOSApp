@@ -51,7 +51,7 @@ export class AnnotationValidator {
   }
 
   static validateReply(reply: AnnotationReplyDTO): void {
-    if (reply.content.trim().length === 0) {
+    if (typeof reply.content !== 'string' || reply.content.trim().length === 0) {
       throw new Error('回复内容不能为空')
     }
   }
@@ -106,7 +106,7 @@ export class AnnotationValidator {
   }
 
   private static requireText(value: string | undefined, name: string): void {
-    if (value === undefined || value.trim().length === 0) {
+    if (typeof value !== 'string' || value.trim().length === 0) {
       throw new Error(name + ' 不能为空')
     }
   }
