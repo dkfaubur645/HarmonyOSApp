@@ -69,7 +69,6 @@ export class DocumentToolsManager {
 
   private validateFile(file: DocumentFileInput): void {
     this.validateText(file.fileUri, 'fileUri')
-    this.validateText(file.fileName, 'fileName')
   }
 
   private validateSplitPage(splitAfterPage: number, pageCount?: number): void {
@@ -125,7 +124,7 @@ export class DocumentToolsManager {
   }
 
   private fileNames(files: DocumentFileInput[]): string[] {
-    return files.map((file: DocumentFileInput) => file.fileName)
+    return files.map((file: DocumentFileInput) => file.fileName || '')
   }
 
   private baseName(fileName: string): string {
@@ -133,8 +132,8 @@ export class DocumentToolsManager {
     return dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName
   }
 
-  private validateText(value: string, name: string): void {
-    if (value.trim().length === 0) {
+  private validateText(value: string | undefined, name: string): void {
+    if (value === undefined || value.trim().length === 0) {
       throw new Error(name + ' 不能为空')
     }
   }

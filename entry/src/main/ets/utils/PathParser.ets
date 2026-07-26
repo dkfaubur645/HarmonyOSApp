@@ -12,6 +12,8 @@ export interface PathCommand {
   type: PathCommandType  // ← 使用类型别名，不用索引访问
   /** 命令参数（坐标值） */
   points: number[]
+  /** 是否为相对坐标命令 */
+  relative: boolean
 }
 
 export class PathParser {
@@ -25,7 +27,8 @@ export class PathParser {
       return commands
     }
 
-    const tokens: string[] | null = pathData.match(/[MmLlCcQqAaZz]|[\d.]+/g)
+    const tokens: string[] | null =
+      pathData.match(/[MmLlCcQqAaZz]|[-+]?(?:\d*\.?\d+)(?:[eE][-+]?\d+)?/g)
     if (!tokens) {
       return commands
     }
@@ -48,7 +51,8 @@ export class PathParser {
 
         commands.push({
           type: cmdType,
-          points: points
+          points: points,
+          relative: token === token.toLowerCase()
         })
       }
     }
@@ -87,21 +91,29 @@ export class PathParser {
 
       switch (cmd.type) {
         case 'M':
-          if (len >= 2) {
-            const x: number = pts[0] * MM_TO_PX * scale + offsetX
-            const y: number = pts[1] * MM_TO_PX * scale + offsetY
+          for (let index: number = 0; index + 1 < len; index += 2) {
+            const baseX: number = cmd.relative ? currentX : offsetX
+            const baseY: number = cmd.relative ? currentY : offsetY
+            const x: number = pts[index] * MM_TO_PX * scale + baseX
+            const y: number = pts[index + 1] * MM_TO_PX * scale + baseY
             currentX = x
             currentY = y
-            startX = x
-            startY = y
-            ctx.moveTo(x, y)
+            if (index === 0) {
+              startX = x
+              startY = y
+              ctx.moveTo(x, y)
+            } else {
+              ctx.lineTo(x, y)
+            }
           }
           break
 
         case 'L':
-          if (len >= 2) {
-            const x: number = pts[0] * MM_TO_PX * scale + offsetX
-            const y: number = pts[1] * MM_TO_PX * scale + offsetY
+          for (let index: number = 0; index + 1 < len; index += 2) {
+            const baseX: number = cmd.relative ? currentX : offsetX
+            const baseY: number = cmd.relative ? currentY : offsetY
+            const x: number = pts[index] * MM_TO_PX * scale + baseX
+            const y: number = pts[index + 1] * MM_TO_PX * scale + baseY
             currentX = x
             currentY = y
             ctx.lineTo(x, y)
@@ -115,13 +127,15 @@ export class PathParser {
           break
 
         case 'C':
-          if (len >= 6) {
-            const cp1x: number = pts[0] * MM_TO_PX * scale + offsetX
-            const cp1y: number = pts[1] * MM_TO_PX * scale + offsetY
-            const cp2x: number = pts[2] * MM_TO_PX * scale + offsetX
-            const cp2y: number = pts[3] * MM_TO_PX * scale + offsetY
-            const x: number = pts[4] * MM_TO_PX * scale + offsetX
-            const y: number = pts[5] * MM_TO_PX * scale + offsetY
+          for (let index: number = 0; index + 5 < len; index += 6) {
+            const baseX: number = cmd.relative ? currentX : offsetX
+            const baseY: number = cmd.relative ? currentY : offsetY
+            const cp1x: number = pts[index] * MM_TO_PX * scale + baseX
+            const cp1y: number = pts[index + 1] * MM_TO_PX * scale + baseY
+            const cp2x: number = pts[index + 2] * MM_TO_PX * scale + baseX
+            const cp2y: number = pts[index + 3] * MM_TO_PX * scale + baseY
+            const x: number = pts[index + 4] * MM_TO_PX * scale + baseX
+            const y: number = pts[index + 5] * MM_TO_PX * scale + baseY
             ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y)
             currentX = x
             currentY = y
@@ -129,11 +143,13 @@ export class PathParser {
           break
 
         case 'Q':
-          if (len >= 4) {
-            const cpx: number = pts[0] * MM_TO_PX * scale + offsetX
-            const cpy: number = pts[1] * MM_TO_PX * scale + offsetY
-            const x: number = pts[2] * MM_TO_PX * scale + offsetX
-            const y: number = pts[3] * MM_TO_PX * scale + offsetY
+          for (let index: number = 0; index + 3 < len; index += 4) {
+            const baseX: number = cmd.relative ? currentX : offsetX
+            const baseY: number = cmd.relative ? currentY : offsetY
+            const cpx: number = pts[index] * MM_TO_PX * scale + baseX
+            const cpy: number = pts[index + 1] * MM_TO_PX * scale + baseY
+            const x: number = pts[index + 2] * MM_TO_PX * scale + baseX
+            const y: number = pts[index + 3] * MM_TO_PX * scale + baseY
             ctx.quadraticCurveTo(cpx, cpy, x, y)
             currentX = x
             currentY = y
@@ -141,13 +157,14 @@ export class PathParser {
           break
 
         case 'A':
-          if (len >= 7) {
-            const x: number = pts[5] * MM_TO_PX * scale + offsetX
-            const y: number = pts[6] * MM_TO_PX * scale + offsetY
+          for (let index: number = 0; index + 6 < len; index += 7) {
+            const baseX: number = cmd.relative ? currentX : offsetX
+            const baseY: number = cmd.relative ? currentY : offsetY
+            const x: number = pts[index + 5] * MM_TO_PX * scale + baseX
+            const y: number = pts[index + 6] * MM_TO_PX * scale + baseY
             ctx.lineTo(x, y)
             currentX = x
             currentY = y
-            console.warn('[PathParser] A 命令暂未完整支持，使用直线代替')
           }
           break
 

@@ -78,6 +78,8 @@ export interface PageDTO {
   rotate?: 0 | 90 | 180 | 270
   /** 正文元素列表 */
   elements: ElementDTO[]
+  /** PDF 解析后生成的整页背景图（Base64 PNG/JPEG） */
+  pageBackgroundBase64?: string
 }
 
 
@@ -109,6 +111,7 @@ export interface ElementDTO {
   scaleX?: number
   /** 垂直缩放 */
   scaleY?: number
+  ctm?: string
   /** 是否为新插入的元素（保存时标记） */
   isNew?: boolean
   /** 是否被修改（保存时标记） */
@@ -127,12 +130,19 @@ export interface ElementDTO {
   letterSpacingMm?: number
   lineSpacingMm?: number
   verticalLayout?: boolean
+  passwordGrid?: string
+  glyphAdvanceMm?: number[]
 
   // ----- IMAGE 特有 -----
   resourceId?: string
   imageBase64?: string
   imageUrl?: string
+  imageData?: string
   imageContentDirty?: boolean
+  originalX?: number
+  originalY?: number
+  originalWidth?: number
+  originalHeight?: number
 
   // ----- PATH 特有 -----
   pathData?: string

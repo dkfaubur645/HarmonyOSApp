@@ -25,6 +25,7 @@ export struct PageCanvas {
   private touchStartX: number = 0
   private touchStartY: number = 0
   private touchPath: AnnotationPoint[] = []
+  private lastLoggedSize: string = ''
 
   aboutToRender(): void {
     if (this.canvasWidth > 0 && this.canvasHeight > 0) {
@@ -48,11 +49,13 @@ export struct PageCanvas {
         this.render()
       })
       .onAreaChange((oldValue: Area, newValue: Area) => {
-        const width = newValue.width
-        const height = newValue.height
-        this.canvasWidth = width as number
-        this.canvasHeight = height as number
-        this.render()
+        const width: number = this.areaLengthToNumber(newValue.width)
+        const height: number = this.areaLengthToNumber(newValue.height)
+        if (width > 0 && height > 0) {
+          this.canvasWidth = width
+          this.canvasHeight = height
+          this.render()
+        }
       })
       .onTouch((event: TouchEvent) => {
         this.handleAnnotationTouch(event)
@@ -68,8 +71,31 @@ export struct PageCanvas {
       console.warn('[PageCanvas] Canvas 尺寸无效')
       return
     }
-    RenderUtil.renderPage(this.context, this.page, this.zoom)
-    this.renderAnnotations()
+    const sizeLog: string = String(this.pageIndex) + ':' +
+      String(this.canvasWidth) + 'x' + String(this.canvasHeight)
+    if (this.lastLoggedSize !== sizeLog) {
+      this.lastLoggedSize = sizeLog
+      console.info('[PageCanvas] 开始渲染，页码: ' + String(this.pageIndex) +
+        '，尺寸: ' + String(this.canvasWidth) + 'x' + String(this.canvasHeight) +
+        '，元素数: ' + String(this.page.elements.length) +
+        '，背景长度: ' + String((this.page.pageBackgroundBase64 || '').length))
+    }
+    const backgroundPending: boolean = RenderUtil.renderPage(
+      this.context, this.page, this.zoom, () => this.renderAnnotations())
+    if (!backgroundPending) {
+      this.renderAnnotations()
+    }
+  }
+
+  private areaLengthToNumber(value: Length): number {
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : 0
+    }
+    if (typeof value !== 'string') {
+      return 0
+    }
+    const parsed: number = parseFloat(value)
+    return Number.isFinite(parsed) ? parsed : 0
   }
 
   private renderAnnotations(): void {

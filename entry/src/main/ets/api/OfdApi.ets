@@ -20,13 +20,6 @@ const DEFAULT_BASE_URL: string = 'http://82.156.210.167:8080/api/ofd'
 // 自定义 MultiFormData 接口（匹配 http.MultiFormData）
 // ============================================================
 
-interface MultiFormDataItem {
-  name: string
-  value: ArrayBuffer
-  filename: string
-  contentType: string
-}
-
 // ============================================================
 // OfdApi 类
 // ============================================================
@@ -111,7 +104,7 @@ export class OfdApi {
       const response: http.HttpResponse = await client.request(url, requestOptions)
 
       // ---------- 错误处理 ----------
-      if (response.responseCode !== 200) {
+      if (response.responseCode < 200 || response.responseCode >= 300) {
         console.info('[OfdApi] 错误响应码: ' + response.responseCode)
         console.info('[OfdApi] 响应头: ' + JSON.stringify(response.header))
 
@@ -191,7 +184,80 @@ export class OfdApi {
 
   // #3 POST /parse-pdf
   async parsePdf(fileUri: string, fileName: string): Promise<OfdDocumentDTO> {
-    return this.request<OfdDocumentDTO>('/parse-pdf', http.RequestMethod.POST, undefined, fileUri, fileName, false, 300000)
+    const document: OfdDocumentDTO = await this.request<OfdDocumentDTO>(
+      '/parse-pdf', http.RequestMethod.POST, undefined, fileUri, fileName, false, 300000)
+    if (this.hasRenderablePages(document)) {
+      return document
+    }
+    console.warn('[OfdApi] parse-pdf 未返回页面内容，改用 PDF 转 OFD 后解析')
+    const ofdData: ArrayBuffer = await this.convertPdfToOfdWithRetry(fileUri, fileName)
+    const ofdName: string = this.replaceFileExtension(fileName, '.ofd')
+    return this.parseOfdBuffer(ofdData, ofdName)
+  }
+
+  private async convertPdfToOfdWithRetry(fileUri: string, fileName: string): Promise<ArrayBuffer> {
+    let lastMessage: string = '未知错误'
+    for (let attempt: number = 1; attempt <= 3; attempt++) {
+      try {
+        console.info('[OfdApi] PDF 转 OFD，第 ' + String(attempt) + ' 次尝试')
+        return await this.fromPdf(fileUri, fileName)
+      } catch (error) {
+        lastMessage = error instanceof Error ? error.message : String(error)
+        console.warn('[OfdApi] PDF 转 OFD 第 ' + String(attempt) + ' 次失败: ' + lastMessage)
+        if (attempt < 3) {
+          await new Promise<void>((resolve: () => void) => {
+            setTimeout(resolve, 1000)
+          })
+        }
+      }
+    }
+    throw new Error('服务器连续 3 次无法完成 PDF 转换，请稍后重试。最后一次错误：' + lastMessage)
+  }
+
+  private hasRenderablePages(document: OfdDocumentDTO): boolean {
+    if (!document.pages || document.pages.length === 0) {
+      return false
+    }
+    for (const page of document.pages) {
+      if ((page.elements && page.elements.length > 0) ||
+        (page.pageBackgroundBase64 && page.pageBackgroundBase64.length > 0)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private replaceFileExtension(fileName: string, extension: string): string {
+    const dotIndex: number = fileName.lastIndexOf('.')
+    return (dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName) + extension
+  }
+
+  private async parseOfdBuffer(fileData: ArrayBuffer, fileName: string): Promise<OfdDocumentDTO> {
+    const multipart = buildMultipartBody(fileData, fileName, 'file')
+    const client: http.HttpRequest = http.createHttp()
+    try {
+      const response: http.HttpResponse = await client.request(this.baseUrl + '/parse', {
+        method: http.RequestMethod.POST,
+        header: { 'Content-Type': multipart.contentType },
+        extraData: multipart.body,
+        expectDataType: http.HttpDataType.OBJECT,
+        connectTimeout: 60000,
+        readTimeout: 300000,
+      })
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error('PDF 转 OFD 后解析失败: HTTP ' + String(response.responseCode))
+      }
+      if (typeof response.result === 'string') {
+        return JSON.parse(response.result) as OfdDocumentDTO
+      }
+      if (response.result instanceof ArrayBuffer) {
+        const decoder: util.TextDecoder = new util.TextDecoder('utf-8')
+        return JSON.parse(decoder.decode(new Uint8Array(response.result))) as OfdDocumentDTO
+      }
+      return response.result as OfdDocumentDTO
+    } finally {
+      client.destroy()
+    }
   }
 
   // #4 POST /save
@@ -257,25 +323,34 @@ export class OfdApi {
     return this.request<Record<number, AnnotationDTO[]>>(path, http.RequestMethod.GET, undefined, undefined, undefined, false, 60000)
   }
 
+  private buildAnnotationPayload(annotation: AnnotationDTO): Record<string, Object> {
+    if (!Number.isInteger(annotation.pageIndex) || annotation.pageIndex < 0) {
+      throw new Error('pageIndex 必须是从 0 开始的整数')
+    }
+    const requestFields: string[] = [
+      'type', 'pageIndex', 'x', 'y', 'width', 'height',
+      'color', 'opacity', 'strokeColor', 'lineWidth',
+      'content', 'fontSize', 'fontColor', 'pathPoints',
+      'stampBase64', 'actionType', 'targetPageIndex', 'uri', 'hidden'
+    ]
+    const payload: Record<string, Object> =
+      JSON.parse(JSON.stringify(annotation, requestFields)) as Record<string, Object>
+    payload['pageIndex'] = annotation.pageIndex
+    return payload
+  }
+
   // #7 POST /{fileId}/annotations
   async postAnnotation(fileId: string, annotation: AnnotationDTO): Promise<AnnotationDTO> {
-    const payload: Record<string, Object> = JSON.parse(JSON.stringify(annotation)) as Record<string, Object>
-    const pathPoints: Object | undefined = payload['pathPoints']
-    if (Array.isArray(pathPoints)) {
-      payload['pathPoints'] = JSON.stringify(pathPoints)
-    }
-    const path: string = '/' + fileId + '/annotations'
+    const payload: Record<string, Object> = this.buildAnnotationPayload(annotation)
+    const path: string = '/' + encodeURIComponent(fileId) + '/annotations'
     return this.request<AnnotationDTO>(path, http.RequestMethod.POST, payload, undefined, undefined, false, 60000)
   }
 
   // #8 PUT /{fileId}/annotations/{id}
   async putAnnotation(fileId: string, annotationId: string, annotation: AnnotationDTO): Promise<AnnotationDTO> {
-    const payload: Record<string, Object> = JSON.parse(JSON.stringify(annotation)) as Record<string, Object>
-    const pathPoints: Object | undefined = payload['pathPoints']
-    if (Array.isArray(pathPoints)) {
-      payload['pathPoints'] = JSON.stringify(pathPoints)
-    }
-    const path: string = '/' + fileId + '/annotations/' + annotationId
+    const payload: Record<string, Object> = this.buildAnnotationPayload(annotation)
+    const path: string = '/' + encodeURIComponent(fileId) +
+      '/annotations/' + encodeURIComponent(annotationId)
     return this.request<AnnotationDTO>(path, http.RequestMethod.PUT, payload, undefined, undefined, false, 60000)
   }
 
@@ -356,35 +431,12 @@ export class OfdApi {
     if (fileUris.length < 2) {
       throw new Error('至少选择 2 个 OFD 文件')
     }
-    const client: http.HttpRequest = http.createHttp()
-    try {
-      const url: string = this.baseUrl + '/merge'
-      const multiFormDataList: MultiFormDataItem[] = []
-      for (let i: number = 0; i < fileUris.length; i++) {
-        const fileData: ArrayBuffer = await readFileToArrayBuffer(fileUris[i])
-        const item: MultiFormDataItem = {
-          name: 'files',
-          value: fileData,
-          filename: fileNames[i] || 'doc' + (i + 1) + '.ofd',
-          contentType: 'application/octet-stream'
-        }
-        multiFormDataList.push(item)
-      }
-      const response: http.HttpResponse = await client.request(url, {
-        method: http.RequestMethod.POST,
-        header: {},
-        multiFormDataList: multiFormDataList as Array<http.MultiFormData>,
-        expectDataType: http.HttpDataType.OBJECT,
-        connectTimeout: 60000,
-        readTimeout: 300000,
-      })
-      if (response.responseCode !== 200) {
-        throw new Error('HTTP ' + response.responseCode)
-      }
-      return response.result as OfdDocumentDTO
-    } finally {
-      client.destroy()
+    const result: OfdDocumentDTO = await this.requestMultipleFiles<OfdDocumentDTO>(
+      '/merge', fileUris, fileNames, 'application/ofd', false, 300000)
+    if (typeof result.fileId !== 'string' || result.fileId.length === 0) {
+      throw new Error('OFD 合并响应缺少 fileId')
     }
+    return result
   }
 
   // #20 POST /merge-pdf
@@ -392,32 +444,78 @@ export class OfdApi {
     if (fileUris.length < 2) {
       throw new Error('至少选择 2 个 PDF 文件')
     }
+    return this.requestMultipleFiles<ArrayBuffer>(
+      '/merge-pdf', fileUris, fileNames, 'application/pdf', true, 600000)
+  }
+
+  private async requestMultipleFiles<T>(
+    path: string,
+    fileUris: string[],
+    fileNames: string[],
+    contentType: string,
+    binaryResponse: boolean,
+    timeout: number
+  ): Promise<T> {
     const client: http.HttpRequest = http.createHttp()
     try {
-      const url: string = this.baseUrl + '/merge-pdf'
-      const multiFormDataList: MultiFormDataItem[] = []
+      const boundary: string = '----HarmonyBoundary' + Date.now().toString(16)
+      const CRLF: string = '\r\n'
+      const encoder: util.TextEncoder = new util.TextEncoder()
+      const parts: Uint8Array[] = []
       for (let i: number = 0; i < fileUris.length; i++) {
         const fileData: ArrayBuffer = await readFileToArrayBuffer(fileUris[i])
-        const item: MultiFormDataItem = {
-          name: 'files',
-          value: fileData,
-          filename: fileNames[i] || 'doc' + (i + 1) + '.pdf',
-          contentType: 'application/octet-stream'
-        }
-        multiFormDataList.push(item)
+        const fallbackExtension: string = contentType === 'application/pdf' ? '.pdf' : '.ofd'
+        const fileName: string = fileNames[i] || 'doc' + (i + 1) + fallbackExtension
+        const fileHeader: string =
+          '--' + boundary + CRLF +
+            'Content-Disposition: form-data; name="files"; filename="' + fileName + '"' + CRLF +
+            'Content-Type: ' + contentType + CRLF +
+            CRLF
+        parts.push(encoder.encode(fileHeader))
+        parts.push(new Uint8Array(fileData))
+        parts.push(encoder.encode(CRLF))
       }
+      parts.push(encoder.encode('--' + boundary + '--' + CRLF))
+
+      let totalLength: number = 0
+      for (const part of parts) {
+        totalLength += part.length
+      }
+      const body: Uint8Array = new Uint8Array(totalLength)
+      let offset: number = 0
+      for (const part of parts) {
+        body.set(part, offset)
+        offset += part.length
+      }
+
+      const url: string = this.baseUrl + path
+      console.info('[OfdApi] merge upload count: ' + String(fileUris.length) + ', path: ' + path)
       const response: http.HttpResponse = await client.request(url, {
         method: http.RequestMethod.POST,
-        header: {},
-        multiFormDataList: multiFormDataList as Array<http.MultiFormData>,
-        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        header: { 'Content-Type': 'multipart/form-data; boundary=' + boundary },
+        extraData: body.buffer as ArrayBuffer,
+        expectDataType: binaryResponse ? http.HttpDataType.ARRAY_BUFFER : http.HttpDataType.OBJECT,
         connectTimeout: 60000,
-        readTimeout: 600000,
+        readTimeout: timeout,
       })
-      if (response.responseCode !== 200) {
-        throw new Error('HTTP ' + response.responseCode)
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        const errorDetail: string = typeof response.result === 'string'
+          ? response.result
+          : JSON.stringify(response.result)
+        console.error('[OfdApi] merge failed HTTP ' + String(response.responseCode) + ': ' + errorDetail)
+        throw new Error('HTTP ' + response.responseCode + (errorDetail ? ': ' + errorDetail : ''))
       }
-      return response.result as ArrayBuffer
+      if (!binaryResponse) {
+        if (typeof response.result === 'string') {
+          return JSON.parse(response.result) as T
+        }
+        if (response.result instanceof ArrayBuffer) {
+          const decoder: util.TextDecoder = new util.TextDecoder('utf-8')
+          const jsonText: string = decoder.decode(new Uint8Array(response.result))
+          return JSON.parse(jsonText) as T
+        }
+      }
+      return response.result as T
     } finally {
       client.destroy()
     }

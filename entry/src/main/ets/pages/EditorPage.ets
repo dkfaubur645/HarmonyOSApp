@@ -739,8 +739,10 @@ struct EditorPage {
   }
 
   private fileNameFromUri(uri: string): string {
-    const index: number = uri.lastIndexOf('/')
-    return index >= 0 ? uri.substring(index + 1) : uri
+    const cleanUri: string = uri.split('?')[0]
+    const index: number = cleanUri.lastIndexOf('/')
+    const fileName: string = index >= 0 ? cleanUri.substring(index + 1) : cleanUri
+    return fileName || 'selected-file'
   }
 
   private sourceFormat(fileName: string): ConvertibleDocumentFormat {
@@ -773,6 +775,13 @@ struct EditorPage {
     const second: DocumentFileInput[] = await this.selectDocumentFiles(1)
     if (second.length === 0) {
       return []
+    }
+    const extension: string = ofd ? '.ofd' : '.pdf'
+    if (!first[0].fileName || first[0].fileName === 'selected-file') {
+      first[0].fileName = 'doc1' + extension
+    }
+    if (!second[0].fileName || second[0].fileName === 'selected-file') {
+      second[0].fileName = 'doc2' + extension
     }
     return [first[0], second[0]]
   }

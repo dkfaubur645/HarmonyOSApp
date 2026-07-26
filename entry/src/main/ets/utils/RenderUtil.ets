@@ -5,6 +5,7 @@ import { AnnotationRenderCommand, AnnotationRenderViewport } from '../model/Anno
 import { CoordinateConverter, mmToPx } from './CoordinateUtil'
 import { PathParser } from './PathParser'
 import image from '@ohos.multimedia.image'
+import util from '@ohos.util'
 
 /**
  * 页面渲染统一入口。
@@ -15,11 +16,12 @@ export class RenderUtil {
   private readonly annotationRenderer: AnnotationCanvasRenderer = new AnnotationCanvasRenderer()
 
   /** 绘制 OFD 正文。批注应在该方法完成后绘制，以保证位于正文上层。 */
-  static renderPage(context: CanvasRenderingContext2D, page: PageDTO, zoom: number = 1): void {
+  static renderPage(context: CanvasRenderingContext2D, page: PageDTO, zoom: number = 1,
+    onAsyncRendered?: () => void): boolean {
     const canvasWidth: number = context.width
     const canvasHeight: number = context.height
     if (canvasWidth <= 0 || canvasHeight <= 0) {
-      return
+      return false
     }
 
     const pageWidthMm: number = page.width || 210
@@ -40,12 +42,27 @@ export class RenderUtil {
     context.strokeRect(offsetX, offsetY, renderWidth, renderHeight)
 
     const converter: CoordinateConverter = new CoordinateConverter(finalScale, offsetX, offsetY)
+    if (page.pageBackgroundBase64) {
+      RenderUtil.renderPageBackground(
+        context, page, converter, offsetX, offsetY, renderWidth, renderHeight, onAsyncRendered)
+      return true
+    }
+    RenderUtil.renderElements(context, page, converter)
+    RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
+    return false
+  }
+
+  private static renderElements(context: CanvasRenderingContext2D, page: PageDTO,
+    converter: CoordinateConverter): void {
     for (const element of page.elements) {
       if (!element.isDeleted) {
         RenderUtil.renderElement(context, element, converter)
       }
     }
+  }
 
+  private static renderPageNumber(context: CanvasRenderingContext2D, page: PageDTO,
+    offsetX: number, offsetY: number, renderWidth: number, renderHeight: number): void {
     context.fillStyle = '#CCCCCC'
     context.font = '12px sans-serif'
     context.textAlign = 'end'
@@ -53,6 +70,45 @@ export class RenderUtil {
     context.fillText(`${page.pageIndex + 1}`, offsetX + renderWidth - 16, offsetY + renderHeight - 16)
     context.textAlign = 'start'
     context.textBaseline = 'alphabetic'
+  }
+
+  private static renderPageBackground(context: CanvasRenderingContext2D, page: PageDTO,
+    converter: CoordinateConverter, offsetX: number, offsetY: number,
+    renderWidth: number, renderHeight: number, onAsyncRendered?: () => void): void {
+    try {
+      const data: ArrayBuffer = RenderUtil.decodeBase64Image(page.pageBackgroundBase64 || '')
+      const source: image.ImageSource = image.createImageSource(data)
+      source.createPixelMap().then((pixelMap: image.PixelMap) => {
+        context.drawImage(pixelMap, offsetX, offsetY, renderWidth, renderHeight)
+        RenderUtil.renderElements(context, page, converter)
+        RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
+        if (onAsyncRendered !== undefined) {
+          onAsyncRendered()
+        }
+      }).catch((error: Error) => {
+        console.warn('[RenderUtil] PDF 页面背景解码失败:', error)
+        RenderUtil.renderElements(context, page, converter)
+        RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
+        if (onAsyncRendered !== undefined) {
+          onAsyncRendered()
+        }
+      })
+    } catch (error) {
+      console.warn('[RenderUtil] PDF 页面背景渲染失败:', error)
+      RenderUtil.renderElements(context, page, converter)
+      RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
+      if (onAsyncRendered !== undefined) {
+        onAsyncRendered()
+      }
+    }
+  }
+
+  private static decodeBase64Image(value: string): ArrayBuffer {
+    const markerIndex: number = value.indexOf('base64,')
+    const base64: string = markerIndex >= 0 ? value.substring(markerIndex + 7) : value
+    const helper: util.Base64Helper = new util.Base64Helper()
+    const bytes: Uint8Array = helper.decodeSync(base64)
+    return bytes.buffer as ArrayBuffer
   }
 
   /** 绘制单个正文元素。 */
@@ -70,10 +126,10 @@ export class RenderUtil {
         RenderUtil.renderPath(context, element, position.x, position.y, width, height, converter.getScale())
         break
       case 'IMAGE':
-        RenderUtil.renderImage(context, element, position.x, position.y, width, height)
+        RenderUtil.renderImage(context, element, position.x, position.y, width, height, converter.getScale())
         break
       case 'SEAL':
-        RenderUtil.renderSeal(context, element, position.x, position.y, width, height)
+        RenderUtil.renderSeal(context, element, position.x, position.y, width, height, converter.getScale())
         break
       default:
         RenderUtil.drawPlaceholder(context, position.x, position.y, width, height,
@@ -116,7 +172,7 @@ export class RenderUtil {
     context.save()
     try {
       context.strokeStyle = element.strokeColor || '#000000'
-      context.lineWidth = (element.lineWidth || 1) * scale
+      context.lineWidth = mmToPx(element.lineWidth || 0.25) * scale
       if (element.dashPattern) {
         context.setLineDash(RenderUtil.parseDashPattern(element.dashPattern))
       }
@@ -128,7 +184,11 @@ export class RenderUtil {
       }
 
       context.beginPath()
-      PathParser.draw(context, element.pathData, scale, x, y)
+      const converter: CoordinateConverter = new CoordinateConverter(scale)
+      const pageOffset = converter.getOffset()
+      const pathOffsetX: number = element.pathLocalCoords === false ? pageOffset.x : x
+      const pathOffsetY: number = element.pathLocalCoords === false ? pageOffset.y : y
+      PathParser.draw(context, element.pathData, scale, pathOffsetX, pathOffsetY)
       if (element.pathFillEnabled && element.fillColor) {
         context.fillStyle = element.fillColor
         context.fill()
@@ -144,16 +204,35 @@ export class RenderUtil {
   }
 
   private static renderImage(context: CanvasRenderingContext2D, element: ElementDTO,
-    x: number, y: number, width: number, height: number): void {
+    x: number, y: number, width: number, height: number, scale: number): void {
     if (!element.imageBase64) {
       RenderUtil.drawPlaceholder(context, x, y, width, height, 'IMAGE', '#007AFF')
       return
     }
 
     try {
-      const source: image.ImageSource = image.createImageSource(element.imageBase64)
+      const source: image.ImageSource = image.createImageSource(
+        RenderUtil.decodeBase64Image(element.imageBase64))
       source.createPixelMap().then((pixelMap: image.PixelMap) => {
-        context.drawImage(pixelMap, x, y, width, height)
+        pixelMap.getImageInfo().then((info: image.ImageInfo) => {
+          let drawWidth: number = width
+          let drawHeight: number = height
+          const sourceRatio: number = info.size.height > 0 ? info.size.width / info.size.height : 0
+          const targetRatio: number = height > 0 ? width / height : 0
+          const ratioDifference: number = sourceRatio > 0 && targetRatio > 0 ?
+            Math.max(sourceRatio / targetRatio, targetRatio / sourceRatio) : 1
+          if (ratioDifference > 1.35) {
+            drawWidth = Math.min(width, info.size.width * scale)
+            drawHeight = Math.min(height, info.size.height * scale)
+            console.info('[RenderUtil] 修正异常图片尺寸: ' +
+              String(width) + 'x' + String(height) + ' -> ' +
+              String(drawWidth) + 'x' + String(drawHeight))
+          }
+          context.drawImage(pixelMap, x, y, drawWidth, drawHeight)
+        }).catch((error: Error) => {
+          console.warn('[RenderUtil] 图片尺寸读取失败:', error)
+          context.drawImage(pixelMap, x, y, width, height)
+        })
       }).catch((error: Error) => {
         console.warn('[RenderUtil] 图片解码失败:', error)
         RenderUtil.drawPlaceholder(context, x, y, width, height, 'IMAGE', '#FF0000')
@@ -165,9 +244,9 @@ export class RenderUtil {
   }
 
   private static renderSeal(context: CanvasRenderingContext2D, element: ElementDTO,
-    x: number, y: number, width: number, height: number): void {
+    x: number, y: number, width: number, height: number, scale: number): void {
     if (element.imageBase64) {
-      RenderUtil.renderImage(context, element, x, y, width, height)
+      RenderUtil.renderImage(context, element, x, y, width, height, scale)
       return
     }
     RenderUtil.drawPlaceholder(context, x, y, width, height, 'SEAL', '#CC0000')
