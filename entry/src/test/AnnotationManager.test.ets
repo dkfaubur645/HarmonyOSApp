@@ -17,6 +17,12 @@ class GroupedAnnotationOfdApi extends OfdApi {
     ]
     const annotationWithoutReliablePageIndex: AnnotationDTO =
       AnnotationFactory.create(AnnotationType.RECTANGLE, 99, 3, 4, 20, 10)
+    annotationWithoutReliablePageIndex.fontSize = 0
+    annotationWithoutReliablePageIndex.lineWidth = 0
+    annotationWithoutReliablePageIndex.color = ''
+    annotationWithoutReliablePageIndex.strokeColor = ''
+    annotationWithoutReliablePageIndex.fontColor = ''
+    annotationWithoutReliablePageIndex.opacity = 2
     grouped[2] = [annotationWithoutReliablePageIndex]
     return grouped
   }
@@ -24,6 +30,7 @@ class GroupedAnnotationOfdApi extends OfdApi {
   async postAnnotation(fileId: string, annotation: AnnotationDTO): Promise<AnnotationDTO> {
     const created: AnnotationDTO = annotation
     created.id = 'server-created-annotation'
+    created.pageIndex = -1
     return created
   }
 }
@@ -54,6 +61,12 @@ export default function annotationManagerTest() {
       expect(annotations.length).assertEqual(2)
       expect(annotations[0].pageIndex).assertEqual(0)
       expect(annotations[1].pageIndex).assertEqual(2)
+      expect(annotations[1].fontSize).assertUndefined()
+      expect(annotations[1].lineWidth).assertUndefined()
+      expect(annotations[1].color).assertUndefined()
+      expect(annotations[1].strokeColor).assertUndefined()
+      expect(annotations[1].fontColor).assertUndefined()
+      expect(annotations[1].opacity).assertUndefined()
     })
 
     it('createsAnnotationThroughOfdApiAdapter', 0, async () => {
@@ -64,6 +77,7 @@ export default function annotationManagerTest() {
         AnnotationType.RECTANGLE, 0, 10, 10, 20, 15)
       const created: AnnotationDTO = await manager.createAnnotation(request)
       expect(created.id).assertEqual('server-created-annotation')
+      expect(created.pageIndex).assertEqual(0)
       expect(manager.getAnnotations().length).assertEqual(1)
     })
 

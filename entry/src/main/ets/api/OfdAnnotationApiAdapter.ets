@@ -19,7 +19,14 @@ export class OfdAnnotationApiAdapter implements AnnotationApi {
 
   async getPageAnnotations(fileId: string, pageIndex: number): Promise<AnnotationDTO[]> {
     const result: AnnotationDTO[] = await this.api.getPageAnnotations(fileId, pageIndex)
-    return Array.isArray(result) ? result : []
+    if (!Array.isArray(result)) {
+      return []
+    }
+    const annotations: AnnotationDTO[] = []
+    for (const annotation of result) {
+      annotations.push(this.normalizeServerAnnotation(annotation, pageIndex))
+    }
+    return annotations
   }
 
   async getAllAnnotations(fileId: string): Promise<AnnotationDTO[]> {
@@ -37,20 +44,21 @@ export class OfdAnnotationApiAdapter implements AnnotationApi {
         continue
       }
       for (const annotation of pageAnnotations) {
-        annotation.pageIndex = pageIndex
-        annotations.push(annotation)
+        annotations.push(this.normalizeServerAnnotation(annotation, pageIndex))
       }
     }
     return annotations
   }
 
   async postAnnotation(fileId: string, request: AnnotationDTO): Promise<AnnotationDTO> {
-    return this.api.postAnnotation(fileId, request)
+    const result: AnnotationDTO = await this.api.postAnnotation(fileId, request)
+    return this.normalizeServerAnnotation(result, request.pageIndex)
   }
 
   async putAnnotation(fileId: string, annotationId: string,
     request: AnnotationDTO): Promise<AnnotationDTO> {
-    return this.api.putAnnotation(fileId, annotationId, request)
+    const result: AnnotationDTO = await this.api.putAnnotation(fileId, annotationId, request)
+    return this.normalizeServerAnnotation(result, request.pageIndex)
   }
 
   async deleteAnnotation(fileId: string, annotationId: string): Promise<void> {
@@ -88,5 +96,37 @@ export class OfdAnnotationApiAdapter implements AnnotationApi {
   async syncAnnotationReplies(fileId: string,
     replies: AnnotationReplyDTO[]): Promise<AnnotationReplyDTO[]> {
     return this.api.syncAnnotationReplies(fileId, replies)
+  }
+
+  private normalizeServerAnnotation(annotation: AnnotationDTO,
+    fallbackPageIndex: number): AnnotationDTO {
+    if (!Number.isInteger(annotation.pageIndex) || annotation.pageIndex < 0) {
+      annotation.pageIndex = fallbackPageIndex
+    }
+    if (annotation.fontSize !== undefined && annotation.fontSize <= 0) {
+      annotation.fontSize = undefined
+    }
+    if (annotation.lineWidth !== undefined && annotation.lineWidth <= 0) {
+      annotation.lineWidth = undefined
+    }
+    if (annotation.opacity !== undefined &&
+      (!Number.isFinite(annotation.opacity) || annotation.opacity < 0 || annotation.opacity > 1)) {
+      annotation.opacity = undefined
+    }
+    if (annotation.color !== undefined && !this.isValidColor(annotation.color)) {
+      annotation.color = undefined
+    }
+    if (annotation.strokeColor !== undefined && !this.isValidColor(annotation.strokeColor)) {
+      annotation.strokeColor = undefined
+    }
+    if (annotation.fontColor !== undefined && !this.isValidColor(annotation.fontColor)) {
+      annotation.fontColor = undefined
+    }
+    return annotation
+  }
+
+  private isValidColor(value: string): boolean {
+    const colorPattern: RegExp = /^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/
+    return colorPattern.test(value)
   }
 }
