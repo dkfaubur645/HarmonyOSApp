@@ -17,7 +17,7 @@ export class RenderUtil {
 
   /** 绘制 OFD 正文。批注应在该方法完成后绘制，以保证位于正文上层。 */
   static renderPage(context: CanvasRenderingContext2D, page: PageDTO, zoom: number = 1,
-    onAsyncRendered?: () => void): boolean {
+    onAsyncRendered?: () => void, isCurrentRender?: () => boolean): boolean {
     const canvasWidth: number = context.width
     const canvasHeight: number = context.height
     if (canvasWidth <= 0 || canvasHeight <= 0) {
@@ -44,19 +44,21 @@ export class RenderUtil {
     const converter: CoordinateConverter = new CoordinateConverter(finalScale, offsetX, offsetY)
     if (page.pageBackgroundBase64) {
       RenderUtil.renderPageBackground(
-        context, page, converter, offsetX, offsetY, renderWidth, renderHeight, onAsyncRendered)
+        context, page, converter, offsetX, offsetY, renderWidth, renderHeight,
+        onAsyncRendered, isCurrentRender)
       return true
     }
-    RenderUtil.renderElements(context, page, converter)
+    RenderUtil.renderElements(context, page, converter, onAsyncRendered, isCurrentRender)
     RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
     return false
   }
 
   private static renderElements(context: CanvasRenderingContext2D, page: PageDTO,
-    converter: CoordinateConverter): void {
+    converter: CoordinateConverter, onAsyncRendered?: () => void,
+    isCurrentRender?: () => boolean): void {
     for (const element of page.elements) {
       if (!element.isDeleted) {
-        RenderUtil.renderElement(context, element, converter)
+        RenderUtil.renderElement(context, element, converter, onAsyncRendered, isCurrentRender)
       }
     }
   }
@@ -74,20 +76,27 @@ export class RenderUtil {
 
   private static renderPageBackground(context: CanvasRenderingContext2D, page: PageDTO,
     converter: CoordinateConverter, offsetX: number, offsetY: number,
-    renderWidth: number, renderHeight: number, onAsyncRendered?: () => void): void {
+    renderWidth: number, renderHeight: number, onAsyncRendered?: () => void,
+    isCurrentRender?: () => boolean): void {
     try {
       const data: ArrayBuffer = RenderUtil.decodeBase64Image(page.pageBackgroundBase64 || '')
       const source: image.ImageSource = image.createImageSource(data)
       source.createPixelMap().then((pixelMap: image.PixelMap) => {
+        if (isCurrentRender !== undefined && !isCurrentRender()) {
+          return
+        }
         context.drawImage(pixelMap, offsetX, offsetY, renderWidth, renderHeight)
-        RenderUtil.renderElements(context, page, converter)
+        RenderUtil.renderElements(context, page, converter, onAsyncRendered, isCurrentRender)
         RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
         if (onAsyncRendered !== undefined) {
           onAsyncRendered()
         }
       }).catch((error: Error) => {
+        if (isCurrentRender !== undefined && !isCurrentRender()) {
+          return
+        }
         console.warn('[RenderUtil] PDF 页面背景解码失败:', error)
-        RenderUtil.renderElements(context, page, converter)
+        RenderUtil.renderElements(context, page, converter, onAsyncRendered, isCurrentRender)
         RenderUtil.renderPageNumber(context, page, offsetX, offsetY, renderWidth, renderHeight)
         if (onAsyncRendered !== undefined) {
           onAsyncRendered()
@@ -113,7 +122,8 @@ export class RenderUtil {
 
   /** 绘制单个正文元素。 */
   static renderElement(context: CanvasRenderingContext2D, element: ElementDTO,
-    converter: CoordinateConverter): void {
+    converter: CoordinateConverter, onAsyncRendered?: () => void,
+    isCurrentRender?: () => boolean): void {
     const position = converter.pageToCanvas(element.x, element.y)
     const width: number = converter.mmToPx(element.width)
     const height: number = converter.mmToPx(element.height)
@@ -126,10 +136,12 @@ export class RenderUtil {
         RenderUtil.renderPath(context, element, position.x, position.y, width, height, converter.getScale())
         break
       case 'IMAGE':
-        RenderUtil.renderImage(context, element, position.x, position.y, width, height, converter.getScale())
+        RenderUtil.renderImage(context, element, position.x, position.y, width, height,
+          converter.getScale(), onAsyncRendered, isCurrentRender)
         break
       case 'SEAL':
-        RenderUtil.renderSeal(context, element, position.x, position.y, width, height, converter.getScale())
+        RenderUtil.renderSeal(context, element, position.x, position.y, width, height,
+          converter.getScale(), onAsyncRendered, isCurrentRender)
         break
       default:
         RenderUtil.drawPlaceholder(context, position.x, position.y, width, height,
@@ -204,7 +216,8 @@ export class RenderUtil {
   }
 
   private static renderImage(context: CanvasRenderingContext2D, element: ElementDTO,
-    x: number, y: number, width: number, height: number, scale: number): void {
+    x: number, y: number, width: number, height: number, scale: number,
+    onAsyncRendered?: () => void, isCurrentRender?: () => boolean): void {
     if (!element.imageBase64) {
       RenderUtil.drawPlaceholder(context, x, y, width, height, 'IMAGE', '#007AFF')
       return
@@ -214,7 +227,13 @@ export class RenderUtil {
       const source: image.ImageSource = image.createImageSource(
         RenderUtil.decodeBase64Image(element.imageBase64))
       source.createPixelMap().then((pixelMap: image.PixelMap) => {
+        if (isCurrentRender !== undefined && !isCurrentRender()) {
+          return
+        }
         pixelMap.getImageInfo().then((info: image.ImageInfo) => {
+          if (isCurrentRender !== undefined && !isCurrentRender()) {
+            return
+          }
           let drawWidth: number = width
           let drawHeight: number = height
           const sourceRatio: number = info.size.height > 0 ? info.size.width / info.size.height : 0
@@ -229,9 +248,18 @@ export class RenderUtil {
               String(drawWidth) + 'x' + String(drawHeight))
           }
           context.drawImage(pixelMap, x, y, drawWidth, drawHeight)
+          if (onAsyncRendered !== undefined) {
+            onAsyncRendered()
+          }
         }).catch((error: Error) => {
           console.warn('[RenderUtil] 图片尺寸读取失败:', error)
+          if (isCurrentRender !== undefined && !isCurrentRender()) {
+            return
+          }
           context.drawImage(pixelMap, x, y, width, height)
+          if (onAsyncRendered !== undefined) {
+            onAsyncRendered()
+          }
         })
       }).catch((error: Error) => {
         console.warn('[RenderUtil] 图片解码失败:', error)
@@ -244,9 +272,11 @@ export class RenderUtil {
   }
 
   private static renderSeal(context: CanvasRenderingContext2D, element: ElementDTO,
-    x: number, y: number, width: number, height: number, scale: number): void {
+    x: number, y: number, width: number, height: number, scale: number,
+    onAsyncRendered?: () => void, isCurrentRender?: () => boolean): void {
     if (element.imageBase64) {
-      RenderUtil.renderImage(context, element, x, y, width, height, scale)
+      RenderUtil.renderImage(context, element, x, y, width, height, scale,
+        onAsyncRendered, isCurrentRender)
       return
     }
     RenderUtil.drawPlaceholder(context, x, y, width, height, 'SEAL', '#CC0000')

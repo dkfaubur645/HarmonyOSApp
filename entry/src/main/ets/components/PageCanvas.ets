@@ -26,6 +26,7 @@ export struct PageCanvas {
   private touchStartY: number = 0
   private touchPath: AnnotationPoint[] = []
   private lastLoggedSize: string = ''
+  private renderVersion: number = 0
 
   aboutToRender(): void {
     if (this.canvasWidth > 0 && this.canvasHeight > 0) {
@@ -80,8 +81,17 @@ export struct PageCanvas {
         '，元素数: ' + String(this.page.elements.length) +
         '，背景长度: ' + String((this.page.pageBackgroundBase64 || '').length))
     }
+    this.renderVersion += 1
+    const currentVersion: number = this.renderVersion
+    const isCurrentRender = (): boolean => currentVersion === this.renderVersion
     const backgroundPending: boolean = RenderUtil.renderPage(
-      this.context, this.page, this.zoom, () => this.renderAnnotations())
+      this.context, this.page, this.zoom,
+      () => {
+        if (isCurrentRender()) {
+          this.renderAnnotations()
+        }
+      },
+      isCurrentRender)
     if (!backgroundPending) {
       this.renderAnnotations()
     }
@@ -102,7 +112,7 @@ export struct PageCanvas {
     if (this.annotations.length === 0) {
       return
     }
-    const viewport: AnnotationRenderViewport = new AnnotationRenderViewport(this.zoom, 0, 0)
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
     this.annotationRenderer.draw(
       this.context, this.annotations, this.pageIndex, viewport, this.selectedAnnotationId)
   }
@@ -138,6 +148,17 @@ export struct PageCanvas {
   }
 
   private canvasPointToPage(x: number, y: number): AnnotationPoint {
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
+    const converter: CoordinateConverter = new CoordinateConverter(
+      viewport.scale, viewport.offsetX, viewport.offsetY)
+    return converter.canvasToPage(x, y)
+  }
+
+  /**
+   * 正文、触摸和批注必须共用同一个页面视口。
+   * scale 已包含“适应画布宽度”的基础比例和工具栏 zoom。
+   */
+  private calculatePageViewport(): AnnotationRenderViewport {
     const pageWidthMm: number = this.page.width || 210
     const pageHeightMm: number = this.page.height || 297
     const finalScale: number = this.canvasWidth / mmToPx(pageWidthMm) * this.zoom
@@ -145,7 +166,6 @@ export struct PageCanvas {
     const renderHeight: number = mmToPx(pageHeightMm) * finalScale
     const offsetX: number = (this.canvasWidth - renderWidth) / 2
     const offsetY: number = (this.canvasHeight - renderHeight) / 2
-    const converter: CoordinateConverter = new CoordinateConverter(finalScale, offsetX, offsetY)
-    return converter.canvasToPage(x, y)
+    return new AnnotationRenderViewport(finalScale, offsetX, offsetY)
   }
 }
