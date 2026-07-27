@@ -70,6 +70,8 @@ export interface PageDTO {
   pageIndex: number
   /** 原始页序号，0 基；重排/复制/删页时必填 */
   sourcePageIndex?: number
+  /** 客户端唯一标识，用于 ForEach key，避免重排/增删时组件复用错乱 */
+  uid?: string
   /** 页宽，单位 mm */
   width: number
   /** 页高，单位 mm */

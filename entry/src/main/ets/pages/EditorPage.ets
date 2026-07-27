@@ -53,6 +53,17 @@ class PageDataSource implements IDataSource {
   unregisterDataChangeListener(): void {
     this.listener = null
   }
+
+  notifyDataReloaded(): void {
+    if (this.listener) {
+      this.listener.onDataReloaded()
+    }
+  }
+
+  updateData(data: PageDTO[]): void {
+    this.dataArray = data
+    this.notifyDataReloaded()
+  }
 }
 
 interface GeneratedTypeLiteralInterface_1 {
@@ -84,9 +95,10 @@ struct EditorPage {
   @State isThumbnailPanelOpen: boolean = false
   @State isEditToolbarOpen: boolean = false
   @State isPagePanelOpen: boolean = false
+  @State pages: PageDTO[] = []
+  @State dataSource: PageDataSource = new PageDataSource([])
   private startX: number = 0
   private startTranslateX: number = 0
-  private dataSource: PageDataSource = new PageDataSource([])
 
   private listScroller: Scroller = new Scroller()
   private pageJumpDialogController: CustomDialogController = new CustomDialogController({
@@ -111,7 +123,8 @@ struct EditorPage {
     this.title = this.state.title
     this.pageCount = this.state.pages.length
     this.currentPageIndex = this.state.currentPageIndex
-    this.dataSource = new PageDataSource(this.state.pages)
+    this.pages = [...this.state.pages]
+    this.dataSource = new PageDataSource(this.pages)
     this.initAnnotations()
     this.initOutlines()
     console.info('[EditorPage] 进入编辑器，文档: ' + this.title + ', 页数: ' + this.pageCount)
@@ -311,7 +324,8 @@ struct EditorPage {
 
   handlePagePanelPagesChanged(pages: PageDTO[]): void {
     this.state.setPages(pages)
-    this.dataSource = new PageDataSource(pages)
+    this.pages = [...pages]
+    this.dataSource.updateData(this.pages)
     this.pageCount = pages.length
     if (this.currentPageIndex >= pages.length) {
       this.currentPageIndex = pages.length - 1
@@ -469,8 +483,9 @@ struct EditorPage {
   }
 
   handleThumbnailPagesReordered(pages: PageDTO[]): void {
-    this.state.pages = pages
-    this.dataSource = new PageDataSource(pages)
+    this.state.setPages(pages)
+    this.pages = [...pages]
+    this.dataSource.updateData(this.pages)
     this.pageCount = pages.length
     if (this.currentPageIndex >= pages.length) {
       this.currentPageIndex = pages.length - 1
@@ -562,7 +577,7 @@ struct EditorPage {
                 }
                 .width('100%')
               }
-            }, (page: PageDTO, index: number) => index.toString())
+            }, (page: PageDTO, index: number) => page.uid ?? index.toString())
           }
           .width('100%')
           .layoutWeight(1)
@@ -704,7 +719,7 @@ struct EditorPage {
           .onClick(() => { this.handleCloseThumbnailPanel() })
 
         ThumbnailPanel({
-          pages: this.state.pages,
+          pages: this.pages,
           currentPageIndex: this.currentPageIndex,
           isVisible: this.isThumbnailPanelOpen,
 
@@ -722,7 +737,7 @@ struct EditorPage {
 
       if (this.isPagePanelOpen) {
         PagePanel({
-          pages: this.state.pages,
+          pages: $pages,
           currentPageIndex: this.currentPageIndex,
 
           onClose: () => { this.handleClosePagePanel() },

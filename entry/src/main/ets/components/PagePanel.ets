@@ -46,7 +46,7 @@ class PagePanelDataSource implements IPagePanelDataSource {
 }
 
 // ============================================================
-// 缩略图项
+// 网格缩略图项
 // ============================================================
 
 @Component
@@ -56,30 +56,37 @@ struct PagePanelItem {
   @Prop isSelected: boolean = false
   @Prop isDragging: boolean = false
   @Prop isDropTarget: boolean = false
-  @Prop thumbnailWidth: number = 80
+  @Prop itemWidth: number = 100
+  @Prop itemHeight: number = 140
 
   private onSelect: () => void = (): void => {}
   private onBeginDrag: () => void = (): void => {}
 
-  @State thumbnailHeight: number = 113
+  @State thumbHeight: number = 0
   @State isThumbnailReady: boolean = false
 
   private thumbnailSettings: RenderingContextSettings = new RenderingContextSettings(true)
   private thumbnailContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.thumbnailSettings)
 
   aboutToAppear(): void {
-    this.calcThumbnailHeight()
+    this.calcThumbSize()
   }
 
-  private calcThumbnailHeight(): void {
+  private calcThumbSize(): void {
     const pageWidthMm: number = this.page.width || 210
     const pageHeightMm: number = this.page.height || 297
     const ratio: number = pageHeightMm / pageWidthMm
-    this.thumbnailHeight = Math.round(this.thumbnailWidth * ratio)
+    const availableWidth: number = this.itemWidth - 16
+    const maxHeight: number = this.itemHeight - 30
+    let calculatedHeight: number = Math.round(availableWidth * ratio)
+    if (calculatedHeight > maxHeight) {
+      calculatedHeight = maxHeight
+    }
+    this.thumbHeight = calculatedHeight
   }
 
   private renderThumbnail(): void {
-    if (!this.page || this.thumbnailWidth <= 0 || this.thumbnailHeight <= 0) {
+    if (!this.page || this.thumbHeight <= 0) {
       return
     }
     RenderUtil.renderPage(this.thumbnailContext, this.page, 1.0, 0, 0)
@@ -88,52 +95,28 @@ struct PagePanelItem {
 
   build() {
     Column() {
-      Stack() {
+      Stack({ alignContent: Alignment.Center }) {
         Canvas(this.thumbnailContext)
-          .width(this.thumbnailWidth)
-          .height(this.thumbnailHeight)
+          .width(this.itemWidth - 16)
+          .height(this.thumbHeight)
           .backgroundColor('#FFFFFF')
-          .borderRadius(6)
+          .borderRadius(4)
           .onReady(() => {
             this.renderThumbnail()
           })
-          .onAreaChange(() => {
-            this.renderThumbnail()
-          })
           .border({
-            width: this.isDropTarget ? 3 : (this.isSelected ? 2 : 1),
-            color: this.isDropTarget ? '#007AFF' : (this.isSelected ? '#E86F17' : '#E0E0E0'),
-            radius: 6
-          })
-          .shadow({
-            radius: this.isDropTarget ? 10 : (this.isDragging ? 12 : (this.isSelected ? 6 : 2)),
-            color: this.isDropTarget ? '#99007AFF' : (this.isDragging ? '#66E86F17' : (this.isSelected ? '#33E86F17' : '#1A000000')),
-            offsetY: this.isDragging ? 6 : 1
+            width: this.isDropTarget ? 2 : 1,
+            color: this.isDropTarget ? '#007AFF' : '#E0E0E0',
+            radius: 4
           })
           .scale({
-            x: this.isDragging ? 1.08 : 1.0,
-            y: this.isDragging ? 1.08 : 1.0
+            x: this.isDragging ? 1.05 : 1.0,
+            y: this.isDragging ? 1.05 : 1.0
           })
-          .transition(TransitionEffect.scale({ x: 0.95, y: 0.95 }).animation({ duration: 150 }))
-
-        // 右上角复选框
-        Circle({ width: 22, height: 22 })
-          .fill(this.isSelected ? '#E86F17' : '#FFFFFF')
-          .stroke(this.isSelected ? '#E86F17' : '#CCCCCC')
-          .strokeWidth(2)
-          .position({ right: 4, top: 4 })
-          .onClick(() => {
-            this.onSelect()
-          })
-
-        if (this.isSelected) {
-          Text('✓')
-            .fontSize(14)
-            .fontColor('#FFFFFF')
-            .position({ right: 7, top: 3 })
-        }
       }
-      .alignContent(Alignment.TopEnd)
+      .width('100%')
+      .layoutWeight(1)
+      .alignContent(Alignment.Center)
       .onClick(() => {
         if (!this.isDragging) {
           this.onSelect()
@@ -147,16 +130,28 @@ struct PagePanelItem {
       )
 
       Text(String(this.pageIndex + 1))
-        .fontSize(12)
+        .fontSize(11)
         .fontColor(this.isDropTarget ? '#007AFF' : (this.isSelected ? '#E86F17' : '#666666'))
         .fontWeight((this.isDropTarget || this.isSelected) ? FontWeight.Medium : FontWeight.Normal)
-        .margin({ top: 6 })
+        .margin({ top: 2 })
         .textAlign(TextAlign.Center)
     }
-    .width(this.thumbnailWidth + 12)
-    .padding(6)
-    .borderRadius(10)
-    .backgroundColor(this.isDragging ? '#E6F4FF' : (this.isDropTarget ? '#E6F0FF' : (this.isSelected ? '#FFF7ED' : 'transparent')))
+    .width(this.itemWidth)
+    .height(this.itemHeight)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .borderRadius(8)
+    .backgroundColor(this.isDragging ? '#E6F4FF' : (this.isDropTarget ? '#E6F0FF' : (this.isSelected ? '#FFF7ED' : '#FAFAFA')))
+    .border({
+      width: this.isDropTarget ? 2 : (this.isSelected ? 1.5 : 1),
+      color: this.isDropTarget ? '#007AFF' : (this.isSelected ? '#E86F17' : '#E8E8E8'),
+      radius: 8
+    })
+    .shadow({
+      radius: this.isDropTarget ? 8 : (this.isDragging ? 10 : (this.isSelected ? 4 : 1)),
+      color: this.isDropTarget ? '#66007AFF' : (this.isDragging ? '#55E86F17' : (this.isSelected ? '#33E86F17' : '#0D000000')),
+      offsetY: this.isDragging ? 4 : 1
+    })
     .transition(TransitionEffect.OPACITY.animation({ duration: 150 }))
   }
 }
@@ -173,7 +168,8 @@ struct DeleteConfirmDialog {
   onCancel: () => void = (): void => {}
 
   build() {
-    Column() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 遮罩层
       Column()
         .width('100%')
         .height('100%')
@@ -182,6 +178,7 @@ struct DeleteConfirmDialog {
           this.onCancel()
         })
 
+      // 弹窗内容
       Column() {
         Text('确认删除')
           .fontSize(18)
@@ -224,7 +221,6 @@ struct DeleteConfirmDialog {
       .backgroundColor('#FFFFFF')
       .borderRadius(16)
       .padding(24)
-      .position({ left: '10%', top: '35%' })
     }
     .width('100%')
     .height('100%')
@@ -237,7 +233,7 @@ struct DeleteConfirmDialog {
 
 @Component
 export struct PagePanel {
-  @Prop pages: PageDTO[] = []
+  @Link pages: PageDTO[]
   @Prop currentPageIndex: number = 0
 
   onClose: () => void = (): void => {}
@@ -246,8 +242,7 @@ export struct PagePanel {
 
   @State dataSource: PagePanelDataSource = new PagePanelDataSource([])
   @State displayPages: PageDTO[] = []
-  @State selectedIndices: number[] = []
-  @State isAllSelected: boolean = false
+  @State selectedIndex: number = -1
   @State isDeleteConfirmVisible: boolean = false
 
   // 拖拽状态
@@ -258,62 +253,96 @@ export struct PagePanel {
   @State scrollOffsetY: number = 0
 
   private scrollController: Scroller = new Scroller()
-  private itemHeight: number = 130
-  private itemSpacing: number = 8
-  private listPaddingTop: number = 8
-  private listPaddingBottom: number = 16
-  private thumbnailWidth: number = 80
-  private headerOffset: number = 80  // 标题栏 + 提示文字的总高度
+  private readonly colCount: number = 3
+  private readonly colSpacing: number = 8
+  private readonly rowSpacing: number = 12
+  private readonly gridPaddingTop: number = 8
+  private readonly gridPaddingBottom: number = 16
+  private readonly gridPaddingLeft: number = 12
+  private readonly gridPaddingRight: number = 12
 
-  aboutToAppear(): void {
-    this.displayPages = [...this.pages]
-    this.dataSource = new PagePanelDataSource(this.displayPages)
-    this.selectedIndices = [this.currentPageIndex]
-    this.updateAllSelectedState()
-    this.calcItemHeight()
+  private itemWidth: number = 100
+  private itemHeight: number = 140
+
+  private gridAreaLeft: number = 0
+  private gridAreaTop: number = 0
+  private uidCounter: number = 0
+
+  private generateUid(): string {
+    return 'p_' + (this.uidCounter++) + '_' + Date.now()
   }
 
-  private calcItemHeight(): void {
-    const firstPage: PageDTO = this.displayPages[0]
-    if (firstPage) {
-      const pageWidthMm: number = firstPage.width || 210
-      const pageHeightMm: number = firstPage.height || 297
-      const ratio: number = pageHeightMm / pageWidthMm
-      const thumbH: number = Math.round(this.thumbnailWidth * ratio)
-      this.itemHeight = thumbH + 12 + 6 + 8
+  private ensureUid(page: PageDTO): void {
+    if (!page.uid) {
+      page.uid = this.generateUid()
     }
   }
 
-  private updateAllSelectedState(): void {
-    this.isAllSelected = this.selectedIndices.length === this.displayPages.length && this.displayPages.length > 0
+  aboutToAppear(): void {
+    this.displayPages = [...this.pages]
+    // 为每个页面分配稳定唯一标识，防止 ForEach 组件复用错乱
+    for (const page of this.displayPages) {
+      this.ensureUid(page)
+    }
+    this.dataSource = new PagePanelDataSource(this.displayPages)
+    this.selectedIndex = this.currentPageIndex
   }
+
+  private refreshFromLinkedPages(): void {
+    if (this.isDragging) {
+      return
+    }
+    const newPages: PageDTO[] = [...this.pages]
+    const currentDisplay: PageDTO[] = this.displayPages
+    let needUpdate: boolean = false
+
+    if (newPages.length !== currentDisplay.length) {
+      needUpdate = true
+    } else {
+      for (let i = 0; i < newPages.length; i++) {
+        if (newPages[i].pageIndex !== currentDisplay[i].pageIndex) {
+          needUpdate = true
+          break
+        }
+      }
+    }
+
+    if (needUpdate) {
+      this.displayPages = newPages
+      for (const page of this.displayPages) {
+        this.ensureUid(page)
+      }
+      this.dataSource = new PagePanelDataSource(this.displayPages)
+      this.selectedIndex = this.currentPageIndex
+      console.info('[PagePanel] pages updated via @Link')
+    }
+  }
+
+  private syncPages(): void {
+    this.pages = [...this.displayPages]
+  }
+
+  private getRowPages(rowIndex: number): PageDTO[] {
+    const start: number = rowIndex * this.colCount
+    const end: number = Math.min(start + this.colCount, this.displayPages.length)
+    const rowPages: PageDTO[] = []
+    for (let i = start; i < end; i++) {
+      rowPages.push(this.displayPages[i])
+    }
+    return rowPages
+  }
+
+  // ==================== 页面选择逻辑 ====================
 
   private handleSelectPage(index: number): void {
     if (this.isDragging) {
       return
     }
-    const pos: number = this.selectedIndices.indexOf(index)
-    if (pos !== -1) {
-      this.selectedIndices.splice(pos, 1)
-    } else {
-      this.selectedIndices.push(index)
-    }
-    this.updateAllSelectedState()
-  }
-
-  private handleSelectAll(): void {
-    if (this.isDragging) {
-      return
-    }
-    if (this.isAllSelected) {
-      this.selectedIndices = []
-    } else {
-      this.selectedIndices = []
-      for (let i = 0; i < this.displayPages.length; i++) {
-        this.selectedIndices.push(i)
-      }
-    }
-    this.updateAllSelectedState()
+    // 单选模式：直接设置选中索引
+    this.selectedIndex = index
+    // 联动跳转：通知主页面跳转
+    this.onJumpToPage(index)
+    console.info('[PagePanel] 选中页面:', index + 1)
   }
 
   // ==================== 拖拽逻辑 ====================
@@ -323,16 +352,12 @@ export struct PagePanel {
       return
     }
 
-    // ✅ 拖拽开始时重新计算高度，确保定位准确
-    this.calcItemHeight()
-
     this.isDragging = true
     this.dragSourceIndex = index
     this.dragTargetIndex = index
-    this.dropTargetIndex = index  // ✅ 蓝框初始显示在被拖拽的文件上
-    this.selectedIndices = [index]
-    this.updateAllSelectedState()
-    console.info('[PagePanel] 拖拽开始，源页:', index, 'itemHeight:', this.itemHeight)
+    this.dropTargetIndex = index
+    this.selectedIndex = index
+    console.info('[PagePanel] 拖拽开始，源页:', index)
   }
 
   private handleTouchMove(event: TouchEvent): void {
@@ -340,13 +365,23 @@ export struct PagePanel {
       return
     }
 
+    const touchX: number = event.touches[0].x
     const touchY: number = event.touches[0].y
 
-    // ✅ 计算触摸点相对于内容顶部的偏移
-    // 使用固定偏移量，避免 getRectById 不可用的问题
-    const relativeY: number = touchY - this.headerOffset + this.scrollOffsetY - this.listPaddingTop
-    const itemTotalHeight: number = this.itemHeight + this.itemSpacing
-    let newIndex: number = Math.floor(relativeY / itemTotalHeight)
+    const colTotalWidth: number = this.itemWidth + this.colSpacing
+    const rowTotalHeight: number = this.itemHeight + this.rowSpacing
+
+    const contentX: number = touchX - this.gridAreaLeft - this.gridPaddingLeft
+    const contentY: number = touchY - this.gridAreaTop + this.scrollOffsetY - this.gridPaddingTop
+
+    let col: number = Math.floor(contentX / colTotalWidth)
+    col = Math.max(0, Math.min(this.colCount - 1, col))
+
+    let row: number = Math.floor(contentY / rowTotalHeight)
+    const maxRow: number = Math.ceil(this.displayPages.length / this.colCount) - 1
+    row = Math.max(0, Math.min(maxRow, row))
+
+    let newIndex: number = row * this.colCount + col
     newIndex = Math.max(0, Math.min(this.displayPages.length - 1, newIndex))
 
     if (newIndex !== this.dragTargetIndex) {
@@ -356,10 +391,7 @@ export struct PagePanel {
   }
 
   private updateDropTarget(): void {
-    // ✅ 蓝框跟随目标位置，初始在被拖拽文件上
-    // 当拖拽到其他位置时，蓝框移到目标位置
     this.dropTargetIndex = this.dragTargetIndex
-
     console.info('[PagePanel] 蓝框更新:', {
       dragSourceIndex: this.dragSourceIndex,
       dragTargetIndex: this.dragTargetIndex,
@@ -375,16 +407,10 @@ export struct PagePanel {
     const from: number = this.dragSourceIndex
     const to: number = this.dragTargetIndex
 
-    // ✅ 只有真正移动了才执行移动操作
     if (from !== to && to >= 0 && to < this.displayPages.length) {
-      // 计算实际插入位置
-      let insertPos: number = to
-      if (to > from) {
-        insertPos = to + 1
-      }
+      const insertPos: number = to
       this.movePage(from, insertPos)
     } else {
-      // 没有移动，重置状态
       this.resetDragState()
     }
   }
@@ -397,46 +423,40 @@ export struct PagePanel {
   }
 
   private movePage(from: number, to: number): void {
-    // from: 源索引, to: 插入位置
+    // 取出源位置的页面
     const page: PageDTO = this.displayPages.splice(from, 1)[0]
 
-    // 调整插入位置
-    let insertPos: number = to
-    if (to > from) {
-      insertPos = to - 1
-    }
-    this.displayPages.splice(insertPos, 0, page)
+    // 插入到目标位置：
+    // - from < to（向下拖拽）：splice 后 from+1 到 to 的页面已自动前移一位，
+    //   再 splice(to, 0, page) 将原 from 页面放到 to 位置
+    // - from > to（向上拖拽）：splice(to, 0, page) 将原 from 页面插入 to 位置，
+    //   原 to 到 from-1 的页面自动后移一位
+    this.displayPages.splice(to, 0, page)
 
     this.reindexPages()
-    this.dataSource.moveData(from, insertPos)
     this.dataSource.setData(this.displayPages)
 
-    // ✅ 页面变化后重新计算 itemHeight
-    this.calcItemHeight()
+    // 橙色高亮选中目标位置的页面（即被拖拽的页面最终所在位置）
+    this.selectedIndex = to
 
-    const newSelected: number = insertPos
-    this.selectedIndices = [newSelected]
-    this.updateAllSelectedState()
-
-    this.resetDragState()
+    this.syncPages()
     this.onPagesChanged([...this.displayPages])
+    this.resetDragState()
     promptAction.showToast({ message: '页面已移动' })
-    console.info('[PagePanel] 拖拽完成: 从', from, '到', insertPos, '新itemHeight:', this.itemHeight)
+    console.info('[PagePanel] 拖拽完成: from=', from, 'to=', to)
   }
 
   // ==================== 页面操作 ====================
 
-  private sortIndicesDesc(): number[] {
-    return [...this.selectedIndices].sort((a: number, b: number) => b - a)
-  }
-
   private handleAddPage(): void {
-    const insertIndex: number = this.selectedIndices.length > 0
-      ? Math.min(...this.selectedIndices) + 1
+    // 在当前选中页面后面插入，若无选中则在当前页后面插入
+    const insertIndex: number = this.selectedIndex >= 0
+      ? this.selectedIndex + 1
       : this.currentPageIndex + 1
 
     const newPage: PageDTO = {
       pageIndex: insertIndex,
+      uid: this.generateUid(),
       width: 210,
       height: 297,
       elements: []
@@ -446,55 +466,43 @@ export struct PagePanel {
     this.reindexPages()
     this.dataSource.setData(this.displayPages)
 
-    // ✅ 添加页面后重新计算高度
-    this.calcItemHeight()
+    // 新页面创建后自动选中
+    this.selectedIndex = insertIndex
 
-    this.selectedIndices = [insertIndex]
-    this.updateAllSelectedState()
-
+    this.syncPages()
     this.onPagesChanged([...this.displayPages])
     promptAction.showToast({ message: '已添加新页面' })
-    console.info('[PagePanel] 添加空白页在位置:', insertIndex)
+    console.info('[PagePanel] 添加空白页在位置:', insertIndex, 'uid:', newPage.uid)
   }
 
   private handleCopyPage(): void {
-    if (this.selectedIndices.length === 0) {
+    if (this.selectedIndex < 0) {
       promptAction.showToast({ message: '请先选择要复制的页面' })
       return
     }
 
-    const sortedIndices: number[] = this.sortIndicesDesc()
-    let offset: number = 0
-
-    for (const index of sortedIndices) {
-      const sourcePage: PageDTO = this.displayPages[index]
-      const copy: PageDTO = {
-        pageIndex: index + 1 + offset,
-        sourcePageIndex: index,
-        width: sourcePage.width,
-        height: sourcePage.height,
-        elements: this.cloneElements(sourcePage.elements)
-      }
-      this.displayPages.splice(index + 1 + offset, 0, copy)
-      offset++
+    const index: number = this.selectedIndex
+    const sourcePage: PageDTO = this.displayPages[index]
+    const copy: PageDTO = {
+      pageIndex: index + 1,
+      sourcePageIndex: index,
+      uid: this.generateUid(),
+      width: sourcePage.width,
+      height: sourcePage.height,
+      elements: this.cloneElements(sourcePage.elements)
     }
+    this.displayPages.splice(index + 1, 0, copy)
 
     this.reindexPages()
     this.dataSource.setData(this.displayPages)
 
-    // ✅ 复制页面后重新计算高度
-    this.calcItemHeight()
+    // 复制后选中新页面
+    this.selectedIndex = index + 1
 
-    const newSelected: number[] = []
-    for (const index of this.selectedIndices) {
-      newSelected.push(index + 1)
-    }
-    this.selectedIndices = newSelected
-    this.updateAllSelectedState()
-
+    this.syncPages()
     this.onPagesChanged([...this.displayPages])
-    promptAction.showToast({ message: '已复制 ' + sortedIndices.length + ' 页' })
-    console.info('[PagePanel] 复制页面:', sortedIndices)
+    promptAction.showToast({ message: '已复制页面' })
+    console.info('[PagePanel] 复制页面:', index)
   }
 
   private cloneElements(elements: ElementDTO[]): ElementDTO[] {
@@ -504,7 +512,7 @@ export struct PagePanel {
   }
 
   private handleDeletePages(): void {
-    if (this.selectedIndices.length === 0) {
+    if (this.selectedIndex < 0) {
       promptAction.showToast({ message: '请先选择要删除的页面' })
       return
     }
@@ -512,14 +520,16 @@ export struct PagePanel {
   }
 
   private confirmDelete(): void {
-    const sortedIndices: number[] = this.sortIndicesDesc()
-    for (const index of sortedIndices) {
-      this.displayPages.splice(index, 1)
+    const deleteIndex: number = this.selectedIndex
+    
+    if (deleteIndex >= 0 && deleteIndex < this.displayPages.length) {
+      this.displayPages.splice(deleteIndex, 1)
     }
 
     if (this.displayPages.length === 0) {
       const emptyPage: PageDTO = {
         pageIndex: 0,
+        uid: this.generateUid(),
         width: 210,
         height: 297,
         elements: []
@@ -529,16 +539,16 @@ export struct PagePanel {
 
     this.reindexPages()
     this.dataSource.setData(this.displayPages)
-    this.selectedIndices = []
-    this.updateAllSelectedState()
+    
+    // 更新选中状态：选中删除位置前面的页面，若无则选中第一个
+    this.selectedIndex = Math.min(deleteIndex, this.displayPages.length - 1)
+
     this.isDeleteConfirmVisible = false
 
-    // ✅ 删除页面后重新计算高度
-    this.calcItemHeight()
-
+    this.syncPages()
     this.onPagesChanged([...this.displayPages])
-    promptAction.showToast({ message: '已删除 ' + sortedIndices.length + ' 页' })
-    console.info('[PagePanel] 删除页面:', sortedIndices)
+    promptAction.showToast({ message: '已删除页面' })
+    console.info('[PagePanel] 删除页面:', deleteIndex)
   }
 
   private reindexPages(): void {
@@ -550,9 +560,10 @@ export struct PagePanel {
   // ==================== 构建 UI ====================
 
   build() {
-    Column() {
-      Row() {
-        Button() {
+    Stack() {
+      Column() {
+        Row() {
+          Button() {
           Image($r('app.media.ic_close'))
             .width(22)
             .height(22)
@@ -566,27 +577,18 @@ export struct PagePanel {
           this.onClose()
         })
 
-        Text(this.selectedIndices.length > 0
-          ? '已选' + this.selectedIndices.length + '页'
-          : '页面')
+        Text('页面')
           .fontSize(18)
           .fontWeight(FontWeight.Medium)
           .layoutWeight(1)
           .textAlign(TextAlign.Center)
 
-        Button(this.isAllSelected ? '取消全选' : '全选')
-          .fontSize(14)
-          .height(32)
-          .backgroundColor(Color.Transparent)
-          .fontColor('#E86F17')
-          .onClick(() => {
-            this.handleSelectAll()
-          })
+        // 移除全选按钮
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 16, bottom: 8 })
 
-      Text('长按页面可拖拽调整顺序')
+      Text('长按缩略图可拖拽调整顺序')
         .fontSize(12)
         .fontColor('#999999')
         .width('100%')
@@ -595,49 +597,62 @@ export struct PagePanel {
 
       Stack() {
         Scroll(this.scrollController) {
-          Column() {
-            ForEach(this.displayPages, (page: PageDTO, index: number) => {
-              PagePanelItem({
-                page: page,
-                pageIndex: index,
-                isSelected: this.selectedIndices.indexOf(index) !== -1,
-                isDragging: this.isDragging && index === this.dragSourceIndex,
-                isDropTarget: this.isDragging && index === this.dropTargetIndex,
-                onSelect: () => {
-                  this.handleSelectPage(index)
-                },
-                onBeginDrag: () => {
-                  this.handleDragStart(index)
-                }
-              })
-                .width('100%')
-                .margin({ bottom: this.itemSpacing })
-                .onTouch((event: TouchEvent) => {
-                  if (event.type === TouchType.Move) {
-                    this.handleTouchMove(event)
-                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                    this.handleTouchEnd()
-                  }
-                  return this.isDragging
-                })
-            }, (page: PageDTO, index: number) => 'page_item_' + page.pageIndex)
+          Column({ space: this.rowSpacing }) {
+            ForEach(this.displayPages, (page: PageDTO, rowIndex: number) => {
+              Row({ space: this.colSpacing }) {
+                ForEach(this.getRowPages(rowIndex), (rowPage: PageDTO, colIndex: number) => {
+                  PagePanelItem({
+                    page: rowPage,
+                    pageIndex: rowIndex * this.colCount + colIndex,
+                    isSelected: this.selectedIndex === rowIndex * this.colCount + colIndex,
+                    isDragging: this.isDragging && rowIndex * this.colCount + colIndex === this.dragSourceIndex,
+                    isDropTarget: this.isDragging && rowIndex * this.colCount + colIndex === this.dropTargetIndex,
+                    itemWidth: this.itemWidth,
+                    itemHeight: this.itemHeight,
+                    onSelect: () => {
+                      this.handleSelectPage(rowIndex * this.colCount + colIndex)
+                    },
+                    onBeginDrag: () => {
+                      this.handleDragStart(rowIndex * this.colCount + colIndex)
+                    }
+                  })
+                    .width(this.itemWidth)
+                    .height(this.itemHeight)
+                }, (rowPage: PageDTO) => rowPage.uid ?? rowPage.pageIndex.toString())
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+            }, (page: PageDTO) => 'row_' + (page.uid ?? page.pageIndex))
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: this.listPaddingTop, bottom: this.listPaddingBottom })
+          .padding({
+            left: this.gridPaddingLeft,
+            right: this.gridPaddingRight,
+            top: this.gridPaddingTop,
+            bottom: this.gridPaddingBottom
+          })
         }
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Auto)
         .onScroll((offset: number) => {
           this.scrollOffsetY = offset
-          if (this.isDragging) {
-            this.updateDropTarget()
-          }
         })
-        .id('scroll_container')
       }
       .width('100%')
       .layoutWeight(1)
+      .onAreaChange((oldArea: Area, newArea: Area) => {
+        this.gridAreaLeft = newArea.globalPosition.x as number
+        this.gridAreaTop = newArea.globalPosition.y as number
+      })
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Move) {
+          this.handleTouchMove(event)
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.handleTouchEnd()
+        }
+        return this.isDragging
+      })
 
       Row({ space: 12 }) {
         Button() {
@@ -666,10 +681,10 @@ export struct PagePanel {
             Image($r('app.media.ic_copy_page'))
               .width(22)
               .height(22)
-              .fillColor(this.selectedIndices.length > 0 ? '#E86F17' : '#CCCCCC')
+              .fillColor(this.selectedIndex >= 0 ? '#E86F17' : '#CCCCCC')
             Text('复制页')
               .fontSize(11)
-              .fontColor(this.selectedIndices.length > 0 ? '#666666' : '#CCCCCC')
+              .fontColor(this.selectedIndex >= 0 ? '#666666' : '#CCCCCC')
               .margin({ top: 3 })
           }
         }
@@ -677,8 +692,8 @@ export struct PagePanel {
         .height(56)
         .backgroundColor('#FFFFFF')
         .borderRadius(10)
-        .border({ width: 1, color: this.selectedIndices.length > 0 ? '#E8E8E8' : '#F0F0F0' })
-        .enabled(this.selectedIndices.length > 0)
+        .border({ width: 1, color: this.selectedIndex >= 0 ? '#E8E8E8' : '#F0F0F0' })
+        .enabled(this.selectedIndex >= 0)
         .onClick(() => {
           this.handleCopyPage()
         })
@@ -688,10 +703,10 @@ export struct PagePanel {
             Image($r('app.media.ic_delete_page'))
               .width(22)
               .height(22)
-              .fillColor(this.selectedIndices.length > 0 ? '#FF3B30' : '#CCCCCC')
+              .fillColor(this.selectedIndex >= 0 ? '#FF3B30' : '#CCCCCC')
             Text('删除页')
               .fontSize(11)
-              .fontColor(this.selectedIndices.length > 0 ? '#FF3B30' : '#CCCCCC')
+              .fontColor(this.selectedIndex >= 0 ? '#FF3B30' : '#CCCCCC')
               .margin({ top: 3 })
           }
         }
@@ -699,8 +714,8 @@ export struct PagePanel {
         .height(56)
         .backgroundColor('#FFFFFF')
         .borderRadius(10)
-        .border({ width: 1, color: this.selectedIndices.length > 0 ? '#FFE5E5' : '#F0F0F0' })
-        .enabled(this.selectedIndices.length > 0)
+        .border({ width: 1, color: this.selectedIndex >= 0 ? '#FFE5E5' : '#F0F0F0' })
+        .enabled(this.selectedIndex >= 0)
         .onClick(() => {
           this.handleDeletePages()
         })
@@ -708,10 +723,15 @@ export struct PagePanel {
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 24 })
       .backgroundColor('#FFFFFF')
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor('#F5F5F5')
+      .transition(TransitionEffect.OPACITY.animation({ duration: 250 }))
 
       if (this.isDeleteConfirmVisible) {
         DeleteConfirmDialog({
-          deleteCount: this.selectedIndices.length,
+          deleteCount: 1,
           onConfirm: () => {
             this.confirmDelete()
           },
@@ -723,7 +743,5 @@ export struct PagePanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F5F5')
-    .transition(TransitionEffect.OPACITY.animation({ duration: 250 }))
   }
 }
