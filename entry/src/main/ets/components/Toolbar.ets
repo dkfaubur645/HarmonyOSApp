@@ -165,7 +165,7 @@ export struct Toolbar {
         if (this.onToggleEdit) this.onToggleEdit()
       })
 
-      Text(this.isEditing ? '退出' : '编辑')
+      Text(this.isEditing ? '完成' : '编辑')
         .fontSize(10)
         .fontColor('#666666')
         .margin({ top: 2 })

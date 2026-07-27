@@ -45,6 +45,17 @@ export class DocumentManager {
       this.state.sourceFileUri = fileUri
       this.state.pdfBase64 = ''
       this.state.annotations = {}
+
+      // 默认使用服务器生成的 PDF 作为高保真阅读/批注背景。
+      // 失败时保留 /parse 结果，编辑器会自动回退到 PageCanvas。
+      try {
+        await this.prepareHighFidelityPreview()
+        console.info('[DocumentManager] OFD 高保真背景准备完成')
+      } catch (previewError) {
+        console.warn('[DocumentManager] OFD 高保真背景生成失败，回退 Canvas: ' +
+          String(previewError))
+        this.state.clearError()
+      }
       console.info('[DocumentManager] OFD 打开成功: ' + this.state.title + ', 页数: ' + this.state.pages.length)
     } catch (e) {
       const msg: string = e instanceof Error ? e.message : '打开 OFD 失败'
@@ -152,6 +163,42 @@ export class DocumentManager {
 
   reset(): void {
     this.state.resetDocument()
+  }
+
+  /**
+   * 按需生成当前 OFD 的高保真 PDF 预览。
+   * 结果会缓存在 AppState，重复切换预览时不再请求服务器。
+   */
+  async prepareHighFidelityPreview(): Promise<string> {
+    if (this.state.documentType !== 'OFD') {
+      return this.state.pdfBase64
+    }
+    if (this.state.pdfBase64.length > 0) {
+      return this.state.pdfBase64
+    }
+    if (this.state.sourceFileUri.trim().length === 0) {
+      throw new Error('缺少当前 OFD 文件地址，无法生成高保真预览')
+    }
+
+    this.state.setLoading(true)
+    this.state.clearError()
+    try {
+      const previewPdf: ArrayBuffer = await this.api.toPdf(
+        this.state.sourceFileUri, this.state.title.endsWith('.ofd') ?
+          this.state.title : this.state.title + '.ofd')
+      if (previewPdf.byteLength === 0) {
+        throw new Error('服务器返回了空的 PDF 预览')
+      }
+      const base64Helper: util.Base64Helper = new util.Base64Helper()
+      this.state.pdfBase64 = base64Helper.encodeToStringSync(new Uint8Array(previewPdf))
+      return this.state.pdfBase64
+    } catch (e) {
+      const msg: string = e instanceof Error ? e.message : '生成高保真预览失败'
+      this.state.setError(msg)
+      throw new Error(msg)
+    } finally {
+      this.state.setLoading(false)
+    }
   }
 
 }

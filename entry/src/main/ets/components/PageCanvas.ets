@@ -84,6 +84,7 @@ export struct PageCanvas {
     this.renderVersion += 1
     const currentVersion: number = this.renderVersion
     const isCurrentRender = (): boolean => currentVersion === this.renderVersion
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
     const backgroundPending: boolean = RenderUtil.renderPage(
       this.context, this.page, this.zoom,
       () => {
@@ -91,7 +92,8 @@ export struct PageCanvas {
           this.renderAnnotations()
         }
       },
-      isCurrentRender)
+      isCurrentRender,
+      viewport)
     if (!backgroundPending) {
       this.renderAnnotations()
     }

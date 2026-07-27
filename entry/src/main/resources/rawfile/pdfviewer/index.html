@@ -78,6 +78,8 @@
       lineWidth: .5,
       opacity: .45
     };
+    const stampImageCache = new Map();
+    let scrollNotifyTimer = 0;
 
     function setStatus(message, error) {
       const status = document.getElementById('status');
@@ -196,12 +198,21 @@
       context.fillStyle = item.color || color;
       context.strokeStyle = color;
       context.lineWidth = lineWidth;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
       if (type === 'HIGHLIGHT') {
         context.fillRect(x, y, width, height);
       } else if (type === 'UNDERLINE') {
         drawLine(context, x, y + height, x + width, y + height);
-      } else if (type === 'STRIKEOUT' || type === 'REPLACE') {
+      } else if (type === 'STRIKEOUT') {
         drawLine(context, x, y + height / 2, x + width, y + height / 2);
+      } else if (type === 'REPLACE') {
+        drawLine(context, x, y + height / 2, x + width, y + height / 2);
+        if (item.content) {
+          drawWrappedText(context, String(item.content), x + 3, y + height + 3,
+            Math.max(width, 40), Math.max(12, Number(item.fontSize || 3.5) * scaleY),
+            item.fontColor || color);
+        }
       } else if (type === 'SQUIGGLY') {
         context.beginPath();
         const baseline = y + height;
@@ -234,10 +245,22 @@
           if (index === 0) context.moveTo(px, py); else context.lineTo(px, py);
         });
         context.stroke();
-      } else if (type === 'TEXTBOX' || type === 'STICKYNOTE') {
+      } else if (type === 'RECTANGLE') {
         context.strokeRect(x, y, width, height);
-        context.font = Math.max(12, Number(item.fontSize || 4) * scaleY) + 'px sans-serif';
-        context.fillText(String(item.content || ''), x + 4, y + Math.max(14, Number(item.fontSize || 4) * scaleY));
+      } else if (type === 'TEXTBOX') {
+        context.strokeRect(x, y, width, height);
+        drawWrappedText(context, String(item.content || ''), x + 4, y + 4,
+          Math.max(1, width - 8), Math.max(12, Number(item.fontSize || 3.5) * scaleY),
+          item.fontColor || color);
+      } else if (type === 'STICKYNOTE') {
+        context.fillStyle = item.color || '#FFD54F';
+        context.fillRect(x, y, width, height);
+        context.strokeRect(x, y, width, height);
+        drawWrappedText(context, String(item.content || ''), x + 4, y + 4,
+          Math.max(1, width - 8), Math.max(11, Number(item.fontSize || 3.5) * scaleY),
+          item.fontColor || '#333333');
+      } else if (type === 'STAMP') {
+        drawStamp(context, item, x, y, width, height);
       } else if (type === 'LINK') {
         context.setLineDash([6, 4]);
         context.strokeRect(x, y, width, height);
@@ -245,6 +268,57 @@
         context.strokeRect(x, y, width, height);
       }
       context.restore();
+    }
+
+    function drawWrappedText(context, text, x, y, maxWidth, fontSize, color) {
+      context.save();
+      context.globalAlpha = 1;
+      context.fillStyle = color;
+      context.font = fontSize + 'px sans-serif';
+      context.textBaseline = 'top';
+      const lineHeight = fontSize * 1.2;
+      let line = '';
+      let lineY = y;
+      for (const character of text) {
+        if (character === '\n') {
+          context.fillText(line, x, lineY);
+          line = '';
+          lineY += lineHeight;
+          continue;
+        }
+        const candidate = line + character;
+        if (line && context.measureText(candidate).width > maxWidth) {
+          context.fillText(line, x, lineY);
+          line = character;
+          lineY += lineHeight;
+        } else {
+          line = candidate;
+        }
+      }
+      if (line) context.fillText(line, x, lineY);
+      context.restore();
+    }
+
+    function drawStamp(context, item, x, y, width, height) {
+      const raw = String(item.stampBase64 || '');
+      if (!raw) {
+        context.strokeRect(x, y, width, height);
+        context.fillText('STAMP', x + 4, y + 4);
+        return;
+      }
+      const source = raw.startsWith('data:') ? raw : 'data:image/png;base64,' + raw;
+      const cached = stampImageCache.get(source);
+      if (cached && cached.complete) {
+        context.drawImage(cached, x, y, width, height);
+        return;
+      }
+      if (!cached) {
+        const image = new Image();
+        stampImageCache.set(source, image);
+        image.onload = refreshAnnotationLayers;
+        image.src = source;
+      }
+      context.strokeRect(x, y, width, height);
     }
 
     function drawLine(context, x1, y1, x2, y2) {
@@ -277,6 +351,7 @@
         if (!start) return;
         event.preventDefault();
         points.push(toMillimetres(event));
+        drawGesturePreview(canvas, container, pageIndex, start, toMillimetres(event), points);
       });
       canvas.addEventListener('pointerup', event => {
         if (!start) return;
@@ -291,6 +366,33 @@
         start = null;
         points = [];
       });
+      canvas.addEventListener('pointercancel', () => {
+        start = null;
+        points = [];
+        drawPageAnnotations(canvas, container, pageIndex);
+      });
+    }
+
+    function drawGesturePreview(canvas, container, pageIndex, start, end, points) {
+      drawPageAnnotations(canvas, container, pageIndex);
+      const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
+      const pageHeightMm = Number(container.dataset.pageHeightMm) || 297;
+      const scaleX = canvas.width / pageWidthMm;
+      const scaleY = canvas.height / pageHeightMm;
+      const preview = {
+        type: annotationTool.type,
+        pageIndex,
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.abs(end.x - start.x),
+        height: Math.abs(end.y - start.y),
+        color: annotationTool.color,
+        strokeColor: annotationTool.color,
+        lineWidth: annotationTool.lineWidth,
+        opacity: annotationTool.opacity,
+        pathPoints: annotationTool.type === 'FREEHAND' ? points : undefined
+      };
+      drawAnnotation(canvas.getContext('2d'), preview, scaleX, scaleY);
     }
 
     function refreshAnnotationLayers() {
@@ -345,6 +447,31 @@
       annotationTool = value || annotationTool;
       refreshAnnotationLayers();
     };
+
+    document.getElementById('viewer').addEventListener('scroll', () => {
+      if (viewMode !== 'continuous') return;
+      clearTimeout(scrollNotifyTimer);
+      scrollNotifyTimer = setTimeout(() => {
+        const viewer = document.getElementById('viewer');
+        const viewerTop = viewer.getBoundingClientRect().top;
+        let closestIndex = currentPage;
+        let closestDistance = Number.MAX_VALUE;
+        document.querySelectorAll('.page-container').forEach(container => {
+          const distance = Math.abs(container.getBoundingClientRect().top - viewerTop - 8);
+          if (distance < closestDistance) {
+            closestDistance = distance;
+            closestIndex = Number(container.dataset.pageIndex);
+          }
+        });
+        if (closestIndex !== currentPage) {
+          currentPage = closestIndex;
+          if (window.pdfAnnotationBridge &&
+            typeof window.pdfAnnotationBridge.onPageChanged === 'function') {
+            window.pdfAnnotationBridge.onPageChanged(currentPage);
+          }
+        }
+      }, 80);
+    }, { passive: true });
   </script>
 </body>
 </html>

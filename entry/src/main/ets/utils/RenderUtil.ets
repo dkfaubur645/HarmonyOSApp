@@ -17,7 +17,8 @@ export class RenderUtil {
 
   /** 绘制 OFD 正文。批注应在该方法完成后绘制，以保证位于正文上层。 */
   static renderPage(context: CanvasRenderingContext2D, page: PageDTO, zoom: number = 1,
-    onAsyncRendered?: () => void, isCurrentRender?: () => boolean): boolean {
+    onAsyncRendered?: () => void, isCurrentRender?: () => boolean,
+    viewport?: AnnotationRenderViewport): boolean {
     const canvasWidth: number = context.width
     const canvasHeight: number = context.height
     if (canvasWidth <= 0 || canvasHeight <= 0) {
@@ -26,11 +27,14 @@ export class RenderUtil {
 
     const pageWidthMm: number = page.width || 210
     const pageHeightMm: number = page.height || 297
-    const finalScale: number = canvasWidth / mmToPx(pageWidthMm) * zoom
+    const finalScale: number = viewport !== undefined ?
+      viewport.scale : canvasWidth / mmToPx(pageWidthMm) * zoom
     const renderWidth: number = mmToPx(pageWidthMm) * finalScale
     const renderHeight: number = mmToPx(pageHeightMm) * finalScale
-    const offsetX: number = (canvasWidth - renderWidth) / 2
-    const offsetY: number = (canvasHeight - renderHeight) / 2
+    const offsetX: number = viewport !== undefined ?
+      viewport.offsetX : (canvasWidth - renderWidth) / 2
+    const offsetY: number = viewport !== undefined ?
+      viewport.offsetY : (canvasHeight - renderHeight) / 2
 
     context.clearRect(0, 0, canvasWidth, canvasHeight)
     context.fillStyle = '#E8E8E8'
@@ -159,7 +163,7 @@ export class RenderUtil {
 
     context.save()
     try {
-      const fontSize: number = mmToPx(element.fontSize || 12) * scale
+      const fontSize: number = RenderUtil.resolveFontSizePx(element, scale)
       const fontFamily: string = element.fontFamily || 'sans-serif'
       const fontWeight: string = element.bold ? 'bold' : 'normal'
       const fontStyle: string = element.italic ? 'italic' : 'normal'
@@ -172,6 +176,32 @@ export class RenderUtil {
       console.warn('[RenderUtil] 渲染文本失败:', error)
     }
     context.restore()
+  }
+
+  /**
+   * OFD 的字号与坐标统一按 mm 处理；对缺失或明显偏小的单行字号，
+   * 使用文字外接框高度进行温和兜底。多行、竖排和密码格不使用整框高度，
+   * 避免把多行文本错误放大。
+   */
+  private static resolveFontSizePx(element: ElementDTO, scale: number): number {
+    const rawFontSizeMm: number = element.fontSize !== undefined &&
+      Number.isFinite(element.fontSize) && element.fontSize > 0 ? element.fontSize : 0
+    let fontSizePx: number = rawFontSizeMm > 0 ? mmToPx(rawFontSizeMm) * scale : 0
+    const boxHeightPx: number = element.height > 0 ? mmToPx(element.height) * scale : 0
+    const content: string = element.content || ''
+    const singleHorizontalLine: boolean =
+      !element.verticalLayout && !element.passwordGrid &&
+      content.indexOf('\n') < 0 && content.indexOf('\r') < 0
+
+    if (fontSizePx <= 0) {
+      fontSizePx = boxHeightPx > 0 ? boxHeightPx * 0.86 : mmToPx(3.5) * scale
+    } else if (singleHorizontalLine && boxHeightPx > 0 && fontSizePx < boxHeightPx * 0.55) {
+      console.info('[RenderUtil] 字号明显偏小，按外接框校正: ' +
+        String(fontSizePx) + 'px -> ' + String(boxHeightPx * 0.86) + 'px')
+      fontSizePx = boxHeightPx * 0.86
+    }
+
+    return Math.max(1, fontSizePx)
   }
 
   private static renderPath(context: CanvasRenderingContext2D, element: ElementDTO,

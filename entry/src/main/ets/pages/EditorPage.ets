@@ -31,6 +31,7 @@ import picker from '@ohos.file.picker'
 import { AnnotationReplyPanel } from '../components/AnnotationReplyPanel'
 import { AnnotationInputPanel } from '../components/AnnotationInputPanel'
 import { DocumentAction, DocumentActionPanel } from '../components/DocumentActionPanel'
+import { DocumentManager } from '../business/DocumentManager'
 import {
   ConvertibleDocumentFormat,
   ExportConvertRequest,
@@ -123,10 +124,12 @@ struct EditorPage {
   @State annotationInputPlaceholder: string = '请输入内容'
   @State isDocumentActionPanelOpen: boolean = false
   @State isWatermarkInputOpen: boolean = false
+  @State isHighFidelityPreview: boolean = false
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
   private dataSource: PageDataSource = new PageDataSource([])
   private annotationManager: AnnotationManager | undefined = undefined
   private exportManager: ExportManager = new ExportManager(new OfdApi())
+  private documentManager: DocumentManager = new DocumentManager()
   private pendingAnnotationCreates: Promise<void>[] = []
   private pendingAnnotationDraft: PendingAnnotationDraft = new PendingAnnotationDraft()
   private pendingWatermarkFile: DocumentFileInput = new DocumentFileInput('', '')
@@ -139,6 +142,8 @@ struct EditorPage {
     this.pageCount = this.state.pages.length
     this.currentPageIndex = this.state.currentPageIndex
     this.dataSource = new PageDataSource(this.state.pages)
+    this.isHighFidelityPreview =
+      this.state.documentType === 'PDF' || this.state.pdfBase64.length > 0
     this.initAnnotations()
     this.initRemoteAnnotations()
     console.info('[EditorPage] 进入编辑器，文档: ' + this.title + ', 页数: ' + this.pageCount)
@@ -260,11 +265,29 @@ struct EditorPage {
     console.info('[EditorPage] 重置缩放')
   }
 
-  handleToggleEdit(): void {
-    this.isEditing = !this.isEditing
-    promptAction.showToast({
-      message: this.isEditing ? '进入编辑模式' : '退出编辑模式'
-    })
+  private async handleToggleEdit(): Promise<void> {
+    if (this.state.documentType === 'PDF') {
+      promptAction.showToast({ message: 'PDF 当前仅支持阅读和批注' })
+      return
+    }
+
+    if (!this.isEditing) {
+      this.isEditing = true
+      this.isHighFidelityPreview = false
+      promptAction.showToast({ message: '已进入正文结构编辑模式' })
+      return
+    }
+
+    this.isEditing = false
+    try {
+      await this.documentManager.prepareHighFidelityPreview()
+      this.isHighFidelityPreview = true
+      promptAction.showToast({ message: '已返回高保真阅读与批注模式' })
+    } catch (error) {
+      this.isHighFidelityPreview = false
+      const message: string = error instanceof Error ? error.message : String(error)
+      promptAction.showToast({ message: '高保真预览失败，继续使用 Canvas: ' + message })
+    }
   }
 
   handleToggleView(): void {
@@ -956,7 +979,7 @@ struct EditorPage {
           onAnnotationSelect: (type: string) => { this.handleAnnotationSelect(type) }
         })
 
-        if (this.state.documentType === 'PDF') {
+        if (this.state.documentType === 'PDF' || this.isHighFidelityPreview) {
           PdfViewer({
             pdfBase64: this.state.pdfBase64,
             zoom: this.zoom,
@@ -970,6 +993,13 @@ struct EditorPage {
             onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
               endX: number, endY: number, points: AnnotationPoint[]) => {
               this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+            },
+            onVisiblePageChanged: (pageIndex: number) => {
+              if (pageIndex >= 0 && pageIndex < this.pageCount &&
+                pageIndex !== this.currentPageIndex) {
+                this.currentPageIndex = pageIndex
+                this.state.goToPage(pageIndex)
+              }
             }
           })
             .width('100%')

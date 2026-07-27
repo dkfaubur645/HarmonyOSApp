@@ -5,10 +5,13 @@ import { AnnotationPoint } from '../model/AnnotationTypes'
 class PdfAnnotationBridge {
   private callback: (pageIndex: number, startX: number, startY: number,
     endX: number, endY: number, points: AnnotationPoint[]) => void
+  private pageChangedCallback: (pageIndex: number) => void
 
   constructor(callback: (pageIndex: number, startX: number, startY: number,
-    endX: number, endY: number, points: AnnotationPoint[]) => void) {
+    endX: number, endY: number, points: AnnotationPoint[]) => void,
+    pageChangedCallback: (pageIndex: number) => void) {
     this.callback = callback
+    this.pageChangedCallback = pageChangedCallback
   }
 
   onGesture(pageIndex: number, startX: number, startY: number,
@@ -20,6 +23,10 @@ class PdfAnnotationBridge {
       console.warn('[PdfViewer] 无法解析手绘轨迹: ' + String(error))
     }
     this.callback(pageIndex, startX, startY, endX, endY, points)
+  }
+
+  onPageChanged(pageIndex: number): void {
+    this.pageChangedCallback(pageIndex)
   }
 }
 
@@ -41,7 +48,7 @@ class PdfAnnotationToolPayload {
 export struct PdfViewer {
   @Prop pdfBase64: string = ''
   @Prop @Watch('onZoomChanged') zoom: number = 1
-  @Prop @Watch('onPageChanged') currentPage: number = 0
+  @Prop @Watch('syncCurrentPage') currentPage: number = 0
   @Prop @Watch('onViewModeChanged') viewMode: 'single' | 'continuous' = 'continuous'
   @Prop @Watch('onAnnotationsChanged') annotations: AnnotationDTO[] = []
   @Prop @Watch('onToolChanged') annotationType: string = ''
@@ -52,12 +59,17 @@ export struct PdfViewer {
     endX: number, endY: number, points: AnnotationPoint[]) => void =
     (_pageIndex: number, _startX: number, _startY: number,
       _endX: number, _endY: number, _points: AnnotationPoint[]) => {}
+  onVisiblePageChanged: (pageIndex: number) => void =
+    (_pageIndex: number) => {}
 
   private controller: webview.WebviewController = new webview.WebviewController()
   private bridge: PdfAnnotationBridge = new PdfAnnotationBridge(
     (pageIndex: number, startX: number, startY: number,
       endX: number, endY: number, points: AnnotationPoint[]) => {
       this.onAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+    },
+    (pageIndex: number) => {
+      this.onVisiblePageChanged(pageIndex)
     })
   private ready: boolean = false
 
@@ -79,7 +91,7 @@ export struct PdfViewer {
       console.info('[PdfViewer] PDF.js 加载完成，页数: ' + pageCount)
       this.onViewModeChanged()
       this.onZoomChanged()
-      this.onPageChanged()
+      this.syncCurrentPage()
       this.onAnnotationsChanged()
       this.onToolChanged()
     }).catch((error: Error) => {
@@ -91,7 +103,7 @@ export struct PdfViewer {
     this.run('window.setPdfZoom(' + String(this.zoom) + ')')
   }
 
-  private onPageChanged(): void {
+  private syncCurrentPage(): void {
     this.run('window.setPdfPage(' + String(this.currentPage) + ')')
   }
 
@@ -119,7 +131,7 @@ export struct PdfViewer {
       .domStorageAccess(true)
       .onControllerAttached(() => {
         this.controller.registerJavaScriptProxy(
-          this.bridge, 'pdfAnnotationBridge', ['onGesture'])
+          this.bridge, 'pdfAnnotationBridge', ['onGesture', 'onPageChanged'])
       })
       .onPageEnd(() => {
         this.ready = true
