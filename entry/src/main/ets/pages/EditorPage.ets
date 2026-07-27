@@ -26,8 +26,9 @@ import {
 } from '../model/AnnotationTypes'
 import { ExportManager } from '../business/ExportManager'
 import { OfdApi } from '../api/OfdApi'
-import { saveArrayBufferToFile } from '../utils/FileUtil'
+import { createTempFilePath, getBaseName, saveArrayBufferToFile } from '../utils/FileUtil'
 import picker from '@ohos.file.picker'
+import { common } from '@kit.AbilityKit'
 import { AnnotationReplyPanel } from '../components/AnnotationReplyPanel'
 import { AnnotationInputPanel } from '../components/AnnotationInputPanel'
 import { DocumentAction, DocumentActionPanel } from '../components/DocumentActionPanel'
@@ -124,6 +125,8 @@ struct EditorPage {
   @State annotationInputPlaceholder: string = '请输入内容'
   @State isDocumentActionPanelOpen: boolean = false
   @State isWatermarkInputOpen: boolean = false
+  @State isDocumentPageInputOpen: boolean = false
+  @State documentPageInputMode: string = ''
   @State isHighFidelityPreview: boolean = false
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
   private dataSource: PageDataSource = new PageDataSource([])
@@ -133,6 +136,7 @@ struct EditorPage {
   private pendingAnnotationCreates: Promise<void>[] = []
   private pendingAnnotationDraft: PendingAnnotationDraft = new PendingAnnotationDraft()
   private pendingWatermarkFile: DocumentFileInput = new DocumentFileInput('', '')
+  private pendingExtractPdfFile: DocumentFileInput = new DocumentFileInput('', '')
 
   // List 的滚动控制器
   private listScroller: Scroller = new Scroller()
@@ -707,10 +711,10 @@ struct EditorPage {
           await this.convertSelectedFile('PDF')
           break
         case DocumentAction.TO_WORD:
-          await this.convertSelectedFile('WORD')
+          await this.convertCurrentOfdOrSelect('WORD')
           break
         case DocumentAction.TO_PPT:
-          await this.convertSelectedFile('PPT')
+          await this.convertCurrentOfdOrSelect('PPT')
           break
         case DocumentAction.TO_HTML:
           await this.convertSelectedFile('HTML')
@@ -725,13 +729,13 @@ struct EditorPage {
           await this.mergeSelectedFiles(false)
           break
         case DocumentAction.SPLIT_OFD:
-          await this.splitCurrentOfd()
+          this.prepareSplitCurrentOfd()
           break
         case DocumentAction.PAGE_COUNT:
           promptAction.showToast({ message: '当前 OFD 共 ' + String(this.pageCount) + ' 页' })
           break
         case DocumentAction.EXTRACT_PDF:
-          await this.extractFirstPdfPage()
+          await this.prepareExtractPdfPages()
           break
         case DocumentAction.VERIFY:
           await this.verifySelectedOfd()
@@ -788,6 +792,39 @@ struct EditorPage {
     await this.saveGeneratedFile(result.fileName, result.data)
   }
 
+  /**
+   * 与 Web 端保持一致：当前已打开 OFD 时，先导出包含最新批注的 OFD，
+   * 再把该临时文件交给 Word/PPT 转换接口；没有当前 OFD 时才让用户选文件。
+   */
+  private async convertCurrentOfdOrSelect(target: 'WORD' | 'PPT'): Promise<void> {
+    if (this.state.documentType !== 'OFD' || this.state.fileId.trim().length === 0) {
+      await this.convertSelectedFile(target)
+      return
+    }
+
+    promptAction.showToast({
+      message: target === 'WORD' ?
+        '正在准备当前OFD并转换为Word，请稍候' :
+        '正在准备当前OFD并转换为PPT，请稍候'
+    })
+    await this.waitForAnnotationCreates()
+    await this.verifyServerAnnotationsBeforeExport()
+
+    const latestOfd: ArrayBuffer =
+      await this.exportManager.exportWithAnnotations(this.state.fileId)
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext
+    const ofdFileName: string = this.savedOfdFileName()
+    const temporaryUri: string =
+      createTempFilePath(getBaseName(ofdFileName), 'ofd', context.cacheDir)
+    await saveArrayBufferToFile(temporaryUri, latestOfd)
+
+    const result: ExportConvertResult = await this.exportManager.convert(
+      new ExportConvertRequest(temporaryUri, ofdFileName, 'OFD', target))
+    console.info('[EditorPage] 当前OFD转换完成: OFD -> ' + target +
+      '，大小: ' + String(result.data.byteLength))
+    await this.saveGeneratedFile(result.fileName, result.data)
+  }
+
   private async selectTwoMergeFiles(ofd: boolean): Promise<DocumentFileInput[]> {
     const fileType: string = ofd ? 'OFD' : 'PDF'
     promptAction.showToast({ message: '请选择第一个 ' + fileType + ' 文件' })
@@ -832,23 +869,103 @@ struct EditorPage {
     console.info('[EditorPage] 文件合并完成')
   }
 
-  private async splitCurrentOfd(): Promise<void> {
+  private prepareSplitCurrentOfd(): void {
     if (this.pageCount < 2) {
       throw new Error('当前文档不足两页，无法拆分')
     }
-    const splitAfterPage: number = Math.min(this.currentPageIndex + 1, this.pageCount - 1)
+    if (this.state.documentType !== 'OFD' || this.state.fileId.trim().length === 0) {
+      throw new Error('请先打开需要拆分的 OFD 文档')
+    }
+    this.documentPageInputMode = 'SPLIT_OFD'
+    this.isDocumentPageInputOpen = true
+  }
+
+  private async splitCurrentOfd(value: string): Promise<void> {
+    const splitAfterPage: number = this.parseSinglePage(value, this.pageCount - 1, '拆分页码')
     const result: DocumentBinaryResult = await this.exportManager.splitOfd(
       this.state.fileId, splitAfterPage, this.pageCount, this.title)
     await this.saveGeneratedFile(result.fileName, result.data)
   }
 
-  private async extractFirstPdfPage(): Promise<void> {
+  private async prepareExtractPdfPages(): Promise<void> {
     const files: DocumentFileInput[] = await this.selectDocumentFiles(1)
     if (files.length === 0) {
       return
     }
-    const result: DocumentBinaryResult = await this.exportManager.extractPdf(files[0], [1])
+    if (!files[0].fileName.toLowerCase().endsWith('.pdf')) {
+      throw new Error('请选择 PDF 文件')
+    }
+    this.pendingExtractPdfFile = files[0]
+    this.documentPageInputMode = 'EXTRACT_PDF'
+    this.isDocumentPageInputOpen = true
+  }
+
+  private async extractPdfPages(value: string): Promise<void> {
+    const pages: number[] = this.parsePageSelection(value)
+    const result: DocumentBinaryResult =
+      await this.exportManager.extractPdf(this.pendingExtractPdfFile, pages)
     await this.saveGeneratedFile(result.fileName, result.data)
+  }
+
+  private parseSinglePage(value: string, maxPage: number, label: string): number {
+    const normalized: string = value.trim()
+    if (!/^\d+$/.test(normalized)) {
+      throw new Error(label + '必须是整数')
+    }
+    const page: number = Number(normalized)
+    if (page < 1 || page > maxPage) {
+      throw new Error(label + '必须在 1～' + String(maxPage) + ' 之间')
+    }
+    return page
+  }
+
+  private parsePageSelection(value: string): number[] {
+    const normalized: string = value.replace(/\s/g, '')
+    if (normalized.length === 0) {
+      throw new Error('请输入需要提取的页码')
+    }
+    const pages: number[] = []
+    const sections: string[] = normalized.split(',')
+    sections.forEach((section: string) => {
+      if (/^\d+$/.test(section)) {
+        this.appendUniquePage(pages, Number(section))
+        return
+      }
+      const range: string[] = section.split('-')
+      if (range.length !== 2 || !/^\d+$/.test(range[0]) || !/^\d+$/.test(range[1])) {
+        throw new Error('页码格式不正确，请输入 1,3,5 或 2-4')
+      }
+      const start: number = Number(range[0])
+      const end: number = Number(range[1])
+      if (start < 1 || end < start) {
+        throw new Error('页码范围不正确')
+      }
+      for (let page: number = start; page <= end; page++) {
+        this.appendUniquePage(pages, page)
+      }
+    })
+    pages.sort((left: number, right: number) => left - right)
+    return pages
+  }
+
+  private appendUniquePage(pages: number[], page: number): void {
+    if (!Number.isInteger(page) || page < 1) {
+      throw new Error('页码必须是从 1 开始的整数')
+    }
+    if (pages.indexOf(page) < 0) {
+      pages.push(page)
+    }
+  }
+
+  private submitDocumentPageInput(value: string): void {
+    this.isDocumentPageInputOpen = false
+    const operation: Promise<void> = this.documentPageInputMode === 'SPLIT_OFD' ?
+      this.splitCurrentOfd(value) : this.extractPdfPages(value)
+    operation.catch((error: Error) => {
+      const message: string = error instanceof Error ? error.message : String(error)
+      promptAction.showToast({ message: '操作失败: ' + message })
+      console.error('[EditorPage] 页码操作失败: ' + message)
+    })
   }
 
   private async verifySelectedOfd(): Promise<void> {
@@ -1176,6 +1293,25 @@ struct EditorPage {
           placeholder: '请输入水印文字',
           onCancel: () => { this.isWatermarkInputOpen = false },
           onSubmit: (value: string) => { this.submitWatermark(value) }
+        })
+        .align(Alignment.Center)
+      }
+
+      if (this.isDocumentPageInputOpen) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000055')
+          .onClick(() => { this.isDocumentPageInputOpen = false })
+
+        AnnotationInputPanel({
+          title: this.documentPageInputMode === 'SPLIT_OFD' ? '选择拆分页' : '选择提取页面',
+          placeholder: this.documentPageInputMode === 'SPLIT_OFD' ?
+            '请输入 1～' + String(this.pageCount - 1) :
+            '例如：1,3,5 或 2-4',
+          submitLabel: this.documentPageInputMode === 'SPLIT_OFD' ? '开始拆分' : '开始提取',
+          onCancel: () => { this.isDocumentPageInputOpen = false },
+          onSubmit: (value: string) => { this.submitDocumentPageInput(value) }
         })
         .align(Alignment.Center)
       }

@@ -2,6 +2,7 @@
 export struct AnnotationInputPanel {
   @Prop title: string = '批注内容'
   @Prop placeholder: string = '请输入内容'
+  @Prop submitLabel: string = '确定创建'
 
   onCancel: () => void = (): void => {}
   onSubmit: (value: string) => void = (value: string): void => {}
@@ -31,7 +32,7 @@ export struct AnnotationInputPanel {
         .borderRadius(8)
         .onChange((value: string) => this.value = value)
 
-      Button('确定创建')
+      Button(this.submitLabel)
         .width('100%')
         .height(42)
         .backgroundColor(this.value.trim().length > 0 ? '#E86F17' : '#CCCCCC')

@@ -71,7 +71,7 @@ export struct DocumentActionPanel {
         this.actionButton('合并 PDF', DocumentAction.MERGE_PDF)
         this.actionButton('拆分当前 OFD', DocumentAction.SPLIT_OFD)
         this.actionButton('查看页数', DocumentAction.PAGE_COUNT)
-        this.actionButton('提取 PDF 首页', DocumentAction.EXTRACT_PDF)
+        this.actionButton('提取 PDF 页面', DocumentAction.EXTRACT_PDF)
       }
       .width('100%')
 
