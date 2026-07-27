@@ -7,6 +7,11 @@ import picker from '@ohos.file.picker'
 import { BusinessError } from '@ohos.base'
 import { isOfdFile, isPdfFile } from '../utils/FileUtil'
 import { router } from '@kit.ArkUI'
+import { common } from '@kit.AbilityKit'
+import { OfficeImportApi } from '../api/OfficeImportApi'
+import { ImportedOfficeDocument, OfficeImportManager } from '../business/OfficeImportManager'
+import { filePreview } from '@kit.PreviewKit'
+import { getFileExtension } from '../utils/FileUtil'
 
 @Entry
 @Component
@@ -22,6 +27,8 @@ struct Index {
   // ===== 管理器 =====
   private docManager: DocumentManager = new DocumentManager()
   private state: AppState = AppState.getInstance()
+  private officeImportManager: OfficeImportManager =
+    new OfficeImportManager(new OfficeImportApi())
 
   // ============================================================
   // 1. 健康检查
@@ -69,8 +76,10 @@ struct Index {
       const fileName: string = fileUri.substring(fileUri.lastIndexOf('/') + 1) || 'doc.ofd'
       this.addLog('📄 选择文件: ' + fileName)
 
-      if (!isOfdFile(fileName) && !isPdfFile(fileName)) {
-        const errorMsg: string = '请选择 .ofd 或 .pdf 文件'
+      if (!isOfdFile(fileName) && !isPdfFile(fileName) &&
+        !OfficeImportManager.isSupported(fileName)) {
+        const errorMsg: string =
+          '请选择 OFD、PDF、Word（doc/docx/wps）或 PPT（ppt/pptx/dps）文件'
         throw new Error(errorMsg)
       }
 
@@ -78,6 +87,33 @@ struct Index {
 
       if (isPdfFile(fileName)) {
         await this.docManager.openPdf(fileUri, fileName)
+      } else if (OfficeImportManager.isSupported(fileName)) {
+        this.testResult = '⏳ 正在将 ' + fileName + ' 转换为 OFD...'
+        const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext
+        try {
+          const imported: ImportedOfficeDocument =
+            await this.officeImportManager.convertToTemporaryOfd(
+              fileUri, fileName, context.cacheDir)
+          this.testResult = '⏳ Office转换完成，正在解析OFD...'
+          await this.docManager.openOfd(imported.fileUri, imported.fileName)
+        } catch (officeError) {
+          const canPreview: boolean = await filePreview.canPreview(context, fileUri)
+          if (!canPreview) {
+            const officeMessage: string =
+              officeError instanceof Error ? officeError.message : String(officeError)
+            throw new Error(officeMessage)
+          }
+          await filePreview.openPreview(context, {
+            title: fileName,
+            uri: fileUri,
+            mimeType: this.officeMimeType(fileName)
+          })
+          this.testResult =
+            '✅ 已使用系统预览打开：' + fileName +
+              '\n当前服务器未部署Office转OFD接口，因此暂不能在OFD编辑器内批注。'
+          this.addLog('✅ 已使用系统预览打开Office文件: ' + fileName)
+          return
+        }
       } else {
         await this.docManager.openOfd(fileUri, fileName)
       }
@@ -124,6 +160,26 @@ struct Index {
     }
   }
 
+  private officeMimeType(fileName: string): string {
+    const extension: string = getFileExtension(fileName)
+    switch (extension) {
+      case 'doc':
+        return 'application/msword'
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      case 'ppt':
+        return 'application/vnd.ms-powerpoint'
+      case 'pptx':
+        return 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      case 'wps':
+        return 'application/vnd.ms-works'
+      case 'dps':
+        return 'application/vnd.ms-powerpoint'
+      default:
+        return 'application/octet-stream'
+    }
+  }
+
   // ============================================================
   // 4. 服务器配置
   // ============================================================
@@ -142,6 +198,7 @@ struct Index {
     // 更新 DocumentManager 中的 API 地址
     const api: OfdApi = new OfdApi()
     api.setBaseUrl(url)
+    this.officeImportManager = new OfficeImportManager(new OfficeImportApi(url))
     this.docManager = new DocumentManager()
     this.showConfig = false
     this.testResult = '✅ 服务器地址已更新：\n' + url
