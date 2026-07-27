@@ -12,6 +12,7 @@ export struct Toolbar {
   onSave?: () => void
   onExport?: () => void
   onToggleOutline?: () => void
+  onToggleThumbnail?: () => void
   onSearch?: () => void
 
   onZoomIn?: () => void
@@ -77,6 +78,14 @@ export struct Toolbar {
       }
       .backgroundColor(Color.Transparent)
       .onClick(() => { if (this.onToggleOutline) this.onToggleOutline() })
+
+      Button() {
+        Image($r('app.media.ic_thumbnail'))
+          .width(24)
+          .height(24)
+      }
+      .backgroundColor(Color.Transparent)
+      .onClick(() => { if (this.onToggleThumbnail) this.onToggleThumbnail() })
 
       Button() {
         Image($r('app.media.ic_search'))
@@ -167,7 +176,7 @@ export struct Toolbar {
 
       Text(this.isEditing ? '退出' : '编辑')
         .fontSize(10)
-        .fontColor('#666666')
+        .fontColor(this.isEditing ? '#E86F17' : '#666666')  // ✅ 编辑模式下橙色
         .margin({ top: 2 })
     }
     .alignItems(HorizontalAlign.Center)
@@ -214,11 +223,13 @@ export struct Toolbar {
       }
       .backgroundColor(Color.Transparent)
       .onClick(() => {
+        // 如果已经选中了标注类型，点击取消（退出标注模式）
         if (this.selectedAnnotationType !== '') {
           if (this.onAnnotationSelect) {
-            this.onAnnotationSelect(this.selectedAnnotationType)
+            this.onAnnotationSelect(this.selectedAnnotationType)  // 传入当前类型，触发取消
           }
         } else {
+          // 未选中时，默认进入高亮标注模式
           if (this.onAnnotationSelect) {
             this.onAnnotationSelect('HIGHLIGHT')
           }

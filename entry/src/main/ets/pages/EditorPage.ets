@@ -7,6 +7,13 @@ import { Toolbar } from '../components/Toolbar'
 import { AnnotationPanel } from '../components/AnnotationPanel'
 import { AnnotationToolbar } from '../components/AnnotationToolbar'
 import { AnnotationToolConfig } from '../model/AnnotationUiTypes'
+import { OutlinePanel } from '../components/OutlinePanel'
+import { OutlineItem } from '../model/OfdTypes'
+import { PageJumpDialog } from '../components/PageJumpDialog'
+import { ThumbnailPanel } from '../components/ThumbnailPanel'
+import { EditToolbar } from '../components/EditToolbar'
+import { PagePanel } from '../components/PagePanel'
+import { EditToolItem } from '../model/EditToolTypes'
 
 interface IDataSource {
   totalCount(): number
@@ -71,12 +78,34 @@ struct EditorPage {
   @State isAnnotationToolbarOpen: boolean = false
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
   @State translateX: number = 0
+  @State isOutlinePanelOpen: boolean = false
+  @State outlines: OutlineItem[] = []
   @State isDragging: boolean = false
+  @State isThumbnailPanelOpen: boolean = false
+  @State isEditToolbarOpen: boolean = false
+  @State isPagePanelOpen: boolean = false
   private startX: number = 0
   private startTranslateX: number = 0
   private dataSource: PageDataSource = new PageDataSource([])
 
   private listScroller: Scroller = new Scroller()
+  private pageJumpDialogController: CustomDialogController = new CustomDialogController({
+    builder: PageJumpDialog({
+      pageCount: this.pageCount,
+      currentPage: this.currentPageIndex,
+      onConfirm: (pageIndex: number) => {
+        this.goToPage(pageIndex)
+        promptAction.showToast({
+          message: '跳转到第 ' + (pageIndex + 1) + ' 页'
+        })
+      },
+      onCancel: () => {
+        console.info('[EditorPage] 跳转取消')
+      }
+    }),
+    alignment: DialogAlignment.Center,
+    autoCancel: true
+  })
 
   aboutToAppear(): void {
     this.title = this.state.title
@@ -84,7 +113,13 @@ struct EditorPage {
     this.currentPageIndex = this.state.currentPageIndex
     this.dataSource = new PageDataSource(this.state.pages)
     this.initAnnotations()
+    this.initOutlines()
     console.info('[EditorPage] 进入编辑器，文档: ' + this.title + ', 页数: ' + this.pageCount)
+  }
+
+  private initOutlines(): void {
+    this.outlines = this.state.getOutlines()
+    console.info('[EditorPage] 加载大纲: ' + this.outlines.length + ' 项')
   }
 
   private initAnnotations(): void {
@@ -236,10 +271,56 @@ struct EditorPage {
   }
 
   handleToggleEdit(): void {
+    // 如果当前在标注模式，先退出标注模式
+    if (this.selectedAnnotationType) {
+      this.selectedAnnotationType = ''
+      this.isAnnotationToolbarOpen = false
+      this.annotationToolConfig.type = '' as OfdAnnotationType
+    }
+
+    // 切换编辑模式
     this.isEditing = !this.isEditing
+    this.isEditToolbarOpen = this.isEditing
+
     promptAction.showToast({
       message: this.isEditing ? '进入编辑模式' : '退出编辑模式'
     })
+    console.info('[EditorPage] 编辑模式:', this.isEditing)
+  }
+
+  handleCloseEditToolbar(): void {
+    this.isEditToolbarOpen = false
+  }
+
+  handleEditToolSelect(tool: EditToolItem): void {
+    console.info('[EditorPage] 选择编辑工具:', tool.type, tool.label)
+    promptAction.showToast({
+      message: '选择: ' + tool.label
+    })
+  }
+
+  handleOpenPagePanel(): void {
+    this.isPagePanelOpen = true
+    console.info('[EditorPage] 打开页面管理面板')
+  }
+
+  handleClosePagePanel(): void {
+    this.isPagePanelOpen = false
+    console.info('[EditorPage] 关闭页面管理面板')
+  }
+
+  handlePagePanelPagesChanged(pages: PageDTO[]): void {
+    this.state.setPages(pages)
+    this.dataSource = new PageDataSource(pages)
+    this.pageCount = pages.length
+    if (this.currentPageIndex >= pages.length) {
+      this.currentPageIndex = pages.length - 1
+    }
+    console.info('[EditorPage] 页面数据已更新，共', pages.length, '页')
+  }
+
+  handlePagePanelJumpToPage(pageIndex: number): void {
+    this.goToPage(pageIndex)
   }
 
   handleToggleView(): void {
@@ -252,13 +333,26 @@ struct EditorPage {
   }
 
   handleAnnotationSelect(type: string): void {
+    // 如果当前在编辑模式，先退出编辑模式
+    if (this.isEditing) {
+      this.isEditing = false
+      this.isEditToolbarOpen = false
+    }
+
+    // 切换标注类型
     if (this.selectedAnnotationType === type) {
       this.selectedAnnotationType = ''
       this.isAnnotationToolbarOpen = false
+      promptAction.showToast({
+        message: '退出标注模式'
+      })
     } else {
       this.selectedAnnotationType = type
       this.isAnnotationToolbarOpen = true
       this.annotationToolConfig.type = type as OfdAnnotationType
+      promptAction.showToast({
+        message: '进入标注模式'
+      })
     }
     console.info('[EditorPage] 选择标注类型:', type, '当前选中:', this.selectedAnnotationType)
   }
@@ -353,9 +447,38 @@ struct EditorPage {
   }
 
   handleToggleOutline(): void {
+    this.isOutlinePanelOpen = !this.isOutlinePanelOpen
+    console.info('[EditorPage] 大纲面板:', this.isOutlinePanelOpen ? '打开' : '关闭')
+  }
+
+  handleCloseOutlinePanel(): void {
+    this.isOutlinePanelOpen = false
+  }
+
+  handleToggleThumbnailPanel(): void {
+    this.isThumbnailPanelOpen = !this.isThumbnailPanelOpen
+    console.info('[EditorPage] 缩略图面板:', this.isThumbnailPanelOpen ? '打开' : '关闭')
+  }
+
+  handleCloseThumbnailPanel(): void {
+    this.isThumbnailPanelOpen = false
+  }
+
+  handleThumbnailJumpToPage(pageIndex: number): void {
+    this.goToPage(pageIndex)
+  }
+
+  handleThumbnailPagesReordered(pages: PageDTO[]): void {
+    this.state.pages = pages
+    this.dataSource = new PageDataSource(pages)
+    this.pageCount = pages.length
+    if (this.currentPageIndex >= pages.length) {
+      this.currentPageIndex = pages.length - 1
+    }
     promptAction.showToast({
-      message: '大纲功能 (待实现)'
+      message: '页面顺序已更新'
     })
+    console.info('[EditorPage] 页面顺序已重排，共', pages.length, '页')
   }
 
   handleSearch(): void {
@@ -365,23 +488,24 @@ struct EditorPage {
   }
 
   handlePageJump(): void {
-    promptAction.showDialog({
-      title: '跳转到',
-      message: '请输入页码 (1-' + this.pageCount + ')',
-      buttons: [
-        { text: '取消', color: '#999999' },
-        { text: '跳转', color: '#007AFF' }
-      ]
-    }).then((response: ESObject) => {
-      const index = response?.['index'] as number
-      if (index === 1) {
-        // 临时跳转到第一页（后续可加输入框）
-        this.goToPage(0)
-        promptAction.showToast({ message: '跳转到第 1 页' })
-      }
-    }).catch(() => {
-      console.info('[EditorPage] 跳转取消')
+    this.pageJumpDialogController = new CustomDialogController({
+      builder: PageJumpDialog({
+        pageCount: this.pageCount,
+        currentPage: this.currentPageIndex,
+        onConfirm: (pageIndex: number) => {
+          this.goToPage(pageIndex)
+          promptAction.showToast({
+            message: '跳转到第 ' + (pageIndex + 1) + ' 页'
+          })
+        },
+        onCancel: () => {
+          console.info('[EditorPage] 跳转取消')
+        }
+      }),
+      alignment: DialogAlignment.Center,
+      autoCancel: true
     })
+    this.pageJumpDialogController.open()
   }
 
   // ============================================================
@@ -404,6 +528,7 @@ struct EditorPage {
           onSave: () => { this.handleSave() },
           onExport: () => { this.handleExport() },
           onToggleOutline: () => { this.handleToggleOutline() },
+          onToggleThumbnail: () => { this.handleToggleThumbnailPanel() },
           onSearch: () => { this.handleSearch() },
 
           onZoomIn: () => { this.handleZoomIn() },
@@ -498,6 +623,16 @@ struct EditorPage {
             onClose: () => { this.handleCloseAnnotationToolbar() }
           })
         }
+
+        if (this.isEditToolbarOpen) {
+          EditToolbar({
+            onToolSelect: (tool: EditToolItem) => {
+              this.handleEditToolSelect(tool)
+            },
+            onClose: () => { this.handleCloseEditToolbar() },
+            onOpenPagePanel: () => { this.handleOpenPagePanel() }
+          })
+        }
       }
       .width('100%')
       .height('100%')
@@ -538,31 +673,97 @@ struct EditorPage {
         .height('100%')
       }
 
-      Stack() {
-        Button() {
-          Image($r('app.media.ic_list'))
-            .width(24)
-            .height(24)
-            .fillColor('#FFFFFF')
-        }
-        .width(56)
-        .height(56)
-        .borderRadius(28)
-        .backgroundColor('#E86F17')
-        .shadow({ radius: 8, color: '#33000000', offsetY: 4 })
-        .onClick(() => { this.handleOpenAnnotationPanel() })
+      if (this.isOutlinePanelOpen) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000033')
+          .onClick(() => { this.handleCloseOutlinePanel() })
 
-        if (this.annotations.length > 0) {
-          Text(String(this.annotations.length))
-            .fontSize(11)
-            .fontColor('#FFFFFF')
-            .backgroundColor('#D93025')
-            .borderRadius(10)
-            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-            .position({ right: -4, top: -4 })
-        }
+        OutlinePanel({
+          outlines: this.outlines,
+          currentPageIndex: this.currentPageIndex,
+          isLoading: this.state.isLoading,
+          errorMessage: this.state.errorMessage,
+
+          onClose: () => { this.handleCloseOutlinePanel() },
+          onJumpToPage: (pageIndex: number) => {
+            this.goToPage(pageIndex)
+            this.handleCloseOutlinePanel()
+          }
+        })
+        .position({ left: 0, top: 0 })
+        .height('100%')
       }
-      .position({ right: 16, bottom: 80 })
+
+      if (this.isThumbnailPanelOpen) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000033')
+          .onClick(() => { this.handleCloseThumbnailPanel() })
+
+        ThumbnailPanel({
+          pages: this.state.pages,
+          currentPageIndex: this.currentPageIndex,
+          isVisible: this.isThumbnailPanelOpen,
+
+          onClose: () => { this.handleCloseThumbnailPanel() },
+          onJumpToPage: (pageIndex: number) => {
+            this.handleThumbnailJumpToPage(pageIndex)
+          },
+          onPagesReordered: (pages: PageDTO[]) => {
+            this.handleThumbnailPagesReordered(pages)
+          }
+        })
+        .position({ left: 0, top: 0 })
+        .height('100%')
+      }
+
+      if (this.isPagePanelOpen) {
+        PagePanel({
+          pages: this.state.pages,
+          currentPageIndex: this.currentPageIndex,
+
+          onClose: () => { this.handleClosePagePanel() },
+          onPagesChanged: (pages: PageDTO[]) => {
+            this.handlePagePanelPagesChanged(pages)
+          },
+          onJumpToPage: (pageIndex: number) => {
+            this.handlePagePanelJumpToPage(pageIndex)
+          }
+        })
+        .position({ left: 0, top: 0 })
+        .height('100%')
+      }
+
+      if (this.isAnnotationToolbarOpen || this.selectedAnnotationType) {
+        Stack() {
+          Button() {
+            Image($r('app.media.ic_list'))
+              .width(24)
+              .height(24)
+              .fillColor('#FFFFFF')
+          }
+          .width(56)
+          .height(56)
+          .borderRadius(28)
+          .backgroundColor('#E86F17')
+          .shadow({ radius: 8, color: '#33000000', offsetY: 4 })
+          .onClick(() => { this.handleOpenAnnotationPanel() })
+
+          if (this.annotations.length > 0) {
+            Text(String(this.annotations.length))
+              .fontSize(11)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#D93025')
+              .borderRadius(10)
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .position({ right: -4, top: -4 })
+          }
+        }
+        .position({ right: 16, bottom: 80 })
+      }
     }
     .width('100%')
     .height('100%')
