@@ -11,6 +11,9 @@ export class AppState {
   title: string = '未命名'
   pages: PageDTO[] = []
   outlines: OutlineItem[] = []
+  documentType: 'OFD' | 'PDF' = 'OFD'
+  sourceFileUri: string = ''
+  pdfBase64: string = ''
 
   // ===== 批注状态 =====
   annotations: Record<number, AnnotationDTO[]> = {}
@@ -39,6 +42,9 @@ export class AppState {
     this.title = '未命名'
     this.pages = []
     this.outlines = []
+    this.documentType = 'OFD'
+    this.sourceFileUri = ''
+    this.pdfBase64 = ''
     this.annotations = {}
     this.currentPageIndex = 0
     this.errorMessage = ''

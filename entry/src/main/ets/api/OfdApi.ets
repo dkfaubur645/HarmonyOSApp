@@ -182,14 +182,26 @@ export class OfdApi {
     return this.request<OfdDocumentDTO>('/parse', http.RequestMethod.POST, undefined, fileUri, fileName, false, 300000)
   }
 
-  // #3 POST /parse-pdf
+  /**
+   * #3 POST /parse-pdf
+   *
+   * 与 Web 端一致：后端只返回页尺寸 + fileId，页面内容为空（elements=[]）。
+   * 真正的 PDF 画面必须由移动端用本地 PDF 渲染器（如 pdf.js / PDFKit / 系统 PdfView）
+   * 根据「本地 PDF 文件字节」绘制；批注走 annotations API。
+   *
+   * 切勿把「elements 为空」当成失败再去调 /from-pdf：
+   * PDF→OFD 对票据/表格类文档经常只转出模板边框，文字丢失，出现「只显示模板层」。
+   */
   async parsePdf(fileUri: string, fileName: string): Promise<OfdDocumentDTO> {
-    const document: OfdDocumentDTO = await this.request<OfdDocumentDTO>(
+    return this.request<OfdDocumentDTO>(
       '/parse-pdf', http.RequestMethod.POST, undefined, fileUri, fileName, false, 300000)
-    if (this.hasRenderablePages(document)) {
-      return document
-    }
-    console.warn('[OfdApi] parse-pdf 未返回页面内容，改用 PDF 转 OFD 后解析')
+  }
+
+  /**
+   * 显式：PDF → OFD 再 parse（仅在需要 OFD 元素编辑、且接受转换损耗时使用）。
+   * 打开预览请用 parsePdf + 本地 PDF 渲染，不要用本方法。
+   */
+  async parsePdfAsOfd(fileUri: string, fileName: string): Promise<OfdDocumentDTO> {
     const ofdData: ArrayBuffer = await this.convertPdfToOfdWithRetry(fileUri, fileName)
     const ofdName: string = this.replaceFileExtension(fileName, '.ofd')
     return this.parseOfdBuffer(ofdData, ofdName)
@@ -212,19 +224,6 @@ export class OfdApi {
       }
     }
     throw new Error('服务器连续 3 次无法完成 PDF 转换，请稍后重试。最后一次错误：' + lastMessage)
-  }
-
-  private hasRenderablePages(document: OfdDocumentDTO): boolean {
-    if (!document.pages || document.pages.length === 0) {
-      return false
-    }
-    for (const page of document.pages) {
-      if ((page.elements && page.elements.length > 0) ||
-        (page.pageBackgroundBase64 && page.pageBackgroundBase64.length > 0)) {
-        return true
-      }
-    }
-    return false
   }
 
   private replaceFileExtension(fileName: string, extension: string): string {

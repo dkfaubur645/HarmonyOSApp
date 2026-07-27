@@ -10,6 +10,7 @@ import {
   SignatureVerifyResult
 } from '../model/OfdTypes'
 import { PageCanvas } from '../components/PageCanvas'
+import { PdfViewer } from '../components/PdfViewer'
 import { Toolbar } from '../components/Toolbar'
 import { AnnotationPanel } from '../components/AnnotationPanel'
 import { AnnotationToolbar } from '../components/AnnotationToolbar'
@@ -955,7 +956,25 @@ struct EditorPage {
           onAnnotationSelect: (type: string) => { this.handleAnnotationSelect(type) }
         })
 
-        if (this.viewMode === 'continuous') {
+        if (this.state.documentType === 'PDF') {
+          PdfViewer({
+            pdfBase64: this.state.pdfBase64,
+            zoom: this.zoom,
+            currentPage: this.currentPageIndex,
+            viewMode: this.viewMode,
+            annotations: this.annotations,
+            annotationType: this.selectedAnnotationType,
+            annotationColor: this.annotationToolConfig.color,
+            annotationLineWidth: this.annotationToolConfig.lineWidth,
+            annotationOpacity: this.annotationToolConfig.opacity,
+            onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
+              endX: number, endY: number, points: AnnotationPoint[]) => {
+              this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+            }
+          })
+            .width('100%')
+            .layoutWeight(1)
+        } else if (this.viewMode === 'continuous') {
           List({ scroller: this.listScroller }) {
             LazyForEach(this.dataSource, (page: PageDTO, index: number) => {
               ListItem() {
