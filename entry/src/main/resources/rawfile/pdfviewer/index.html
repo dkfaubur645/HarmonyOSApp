@@ -81,6 +81,31 @@
     const stampImageCache = new Map();
     let scrollNotifyTimer = 0;
 
+    function getOutputScale() {
+      const deviceScale = Number(window.devicePixelRatio) || 1;
+      return Math.max(1, Math.min(2, deviceScale));
+    }
+
+    function getAnnotationDisplaySize(canvas, container) {
+      const outputScale = Number(container.dataset.outputScale) || 1;
+      return {
+        width: Number(container.dataset.displayWidth) || canvas.clientWidth || canvas.width / outputScale,
+        height: Number(container.dataset.displayHeight) || canvas.clientHeight || canvas.height / outputScale,
+        outputScale
+      };
+    }
+
+    function prepareAnnotationContext(canvas, container, clearCanvas) {
+      const context = canvas.getContext('2d');
+      const display = getAnnotationDisplaySize(canvas, container);
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      if (clearCanvas) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      context.setTransform(display.outputScale, 0, 0, display.outputScale, 0, 0);
+      return context;
+    }
+
     function setStatus(message, error) {
       const status = document.getElementById('status');
       status.textContent = message;
@@ -104,28 +129,37 @@
       const availableWidth = Math.max(100, window.innerWidth - 16);
       const fitScale = availableWidth / natural.width;
       const viewport = page.getViewport({ scale: fitScale * zoom });
+      const outputScale = getOutputScale();
       const container = document.createElement('div');
       container.className = 'page-container';
       container.dataset.pageIndex = String(pageNumber - 1);
       container.dataset.pageWidthMm = String(natural.width * 25.4 / 72);
       container.dataset.pageHeightMm = String(natural.height * 25.4 / 72);
+      container.dataset.displayWidth = String(viewport.width);
+      container.dataset.displayHeight = String(viewport.height);
+      container.dataset.outputScale = String(outputScale);
       container.style.width = viewport.width + 'px';
       container.style.height = viewport.height + 'px';
       const canvas = document.createElement('canvas');
       canvas.className = 'page';
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
+      canvas.width = Math.max(1, Math.ceil(viewport.width * outputScale));
+      canvas.height = Math.max(1, Math.ceil(viewport.height * outputScale));
+      canvas.style.width = viewport.width + 'px';
+      canvas.style.height = viewport.height + 'px';
       const annotationCanvas = document.createElement('canvas');
       annotationCanvas.className = annotationTool.type ? 'annotation-layer enabled' : 'annotation-layer';
       annotationCanvas.width = canvas.width;
       annotationCanvas.height = canvas.height;
+      annotationCanvas.style.width = viewport.width + 'px';
+      annotationCanvas.style.height = viewport.height + 'px';
       installAnnotationGesture(annotationCanvas, container, pageNumber - 1);
       container.appendChild(canvas);
       container.appendChild(annotationCanvas);
       document.getElementById('viewer').appendChild(container);
       await page.render({
         canvasContext: canvas.getContext('2d', { alpha: false }),
-        viewport
+        viewport,
+        transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0]
       }).promise;
       drawPageAnnotations(annotationCanvas, container, pageNumber - 1);
     }
@@ -174,12 +208,12 @@
     }
 
     function drawPageAnnotations(canvas, container, pageIndex) {
-      const context = canvas.getContext('2d');
-      context.clearRect(0, 0, canvas.width, canvas.height);
+      const context = prepareAnnotationContext(canvas, container, true);
+      const display = getAnnotationDisplaySize(canvas, container);
       const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
       const pageHeightMm = Number(container.dataset.pageHeightMm) || 297;
-      const scaleX = canvas.width / pageWidthMm;
-      const scaleY = canvas.height / pageHeightMm;
+      const scaleX = display.width / pageWidthMm;
+      const scaleY = display.height / pageHeightMm;
       annotations.filter(item => Number(item.pageIndex) === pageIndex && !item.hidden)
         .forEach(item => drawAnnotation(context, item, scaleX, scaleY));
     }
@@ -375,10 +409,11 @@
 
     function drawGesturePreview(canvas, container, pageIndex, start, end, points) {
       drawPageAnnotations(canvas, container, pageIndex);
+      const display = getAnnotationDisplaySize(canvas, container);
       const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
       const pageHeightMm = Number(container.dataset.pageHeightMm) || 297;
-      const scaleX = canvas.width / pageWidthMm;
-      const scaleY = canvas.height / pageHeightMm;
+      const scaleX = display.width / pageWidthMm;
+      const scaleY = display.height / pageHeightMm;
       const preview = {
         type: annotationTool.type,
         pageIndex,
@@ -392,7 +427,7 @@
         opacity: annotationTool.opacity,
         pathPoints: annotationTool.type === 'FREEHAND' ? points : undefined
       };
-      drawAnnotation(canvas.getContext('2d'), preview, scaleX, scaleY);
+      drawAnnotation(prepareAnnotationContext(canvas, container, false), preview, scaleX, scaleY);
     }
 
     function refreshAnnotationLayers() {
