@@ -7,7 +7,19 @@
 /**
  * 正文元素类型
  */
-export type ElementType = 'TEXT' | 'IMAGE' | 'PATH' | 'SEAL' | 'OTHER'
+export type ElementType =
+  // 文档内容元素（大写，OFD 原始类型）
+  | 'TEXT' | 'IMAGE' | 'PATH' | 'SEAL' | 'OTHER'
+  // 几何图形元素（小写，编辑器绘制类型）
+  | 'path' | 'line' | 'rect' | 'ellipse' | 'circle' | 'arc' | 'polyline' | 'polygon' | 'text'
+
+/**
+ * 路径点坐标（单位 mm）
+ */
+export interface Point {
+  x: number
+  y: number
+}
 
 /**
  * 批注类型（13 种）
@@ -107,6 +119,8 @@ export interface ElementDTO {
   height: number
   /** 旋转角度，度 */
   rotation?: number
+  /** 不透明度，0~1，默认 1 */
+  opacity?: number
   /** 水平缩放 */
   scaleX?: number
   /** 垂直缩放 */
@@ -118,7 +132,45 @@ export interface ElementDTO {
   /** 是否已删除（保留在数组中） */
   isDeleted?: boolean
 
-  // ----- TEXT 特有 -----
+  // ============================================================
+  // 公共样式属性（适用于几何图形和文本元素）
+  // ============================================================
+
+  /** 描边颜色，支持 '#RRGGBB' / '#AARRGGBB' */
+  strokeColor?: string
+  /** 描边宽度，单位 mm */
+  strokeWidth?: number
+  /** 填充颜色，支持 '#RRGGBB' / '#AARRGGBB' / 'transparent' */
+  fillColor?: string
+  /** 描边样式 */
+  strokeStyle?: 'solid' | 'dashed' | 'dotted'
+
+  // ============================================================
+  // 路径类元素属性（path / line / arc / polyline / polygon）
+  // ============================================================
+
+  /** 路径点集，单位 mm */
+  points?: Point[]
+  /** 是否闭合路径（polygon 自动为 true） */
+  isClosed?: boolean
+
+  // ============================================================
+  // 文本元素扩展属性（text 类型专用）
+  // ============================================================
+
+  /** 文本内容（text 类型专用，与 content 字段兼容） */
+  textContent?: string
+  /** 字体颜色（text 类型专用，与 color 字段兼容） */
+  fontColor?: string
+  /** 字重 */
+  fontWeight?: 'normal' | 'bold'
+  /** 字体样式 */
+  fontStyle?: 'normal' | 'italic'
+
+  // ============================================================
+  // TEXT 特有（OFD 原始文本元素，保留兼容）
+  // ============================================================
+
   content?: string
   fontSize?: number
   color?: string
@@ -130,17 +182,22 @@ export interface ElementDTO {
   lineSpacingMm?: number
   verticalLayout?: boolean
 
-  // ----- IMAGE 特有 -----
+  // ============================================================
+  // IMAGE 特有
+  // ============================================================
+
   resourceId?: string
   imageBase64?: string
   imageUrl?: string
   imageContentDirty?: boolean
 
-  // ----- PATH 特有 -----
+  // ============================================================
+  // PATH 特有（OFD 原始路径元素，保留兼容）
+  // ============================================================
+
   pathData?: string
   pathLocalCoords?: boolean
-  fillColor?: string
-  strokeColor?: string
+  /** 描边宽度（OFD 原始字段，推荐使用 strokeWidth） */
   lineWidth?: number
   pathFillEnabled?: boolean
   pathStrokeEnabled?: boolean
@@ -148,7 +205,9 @@ export interface ElementDTO {
   lineCap?: 'butt' | 'round' | 'square'
   lineJoin?: 'miter' | 'round' | 'bevel'
 
-  // ----- SEAL 特有 -----
+  // ============================================================
+  // SEAL 特有
+  // ============================================================
   // 签章元素由后端解析生成，客户端只读
 }
 

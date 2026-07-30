@@ -3,6 +3,7 @@
 import { PageDTO, ElementDTO } from '../model/OfdTypes'
 import { mmToPx, CoordinateConverter } from './CoordinateUtil'
 import { PathParser } from './PathParser'
+import { AnnotationRenderViewport } from '../model/AnnotationRenderTypes'
 import image from '@ohos.multimedia.image'
 
 /**
@@ -17,6 +18,12 @@ export class RenderUtil {
    * @param ctx Canvas 2D 上下文
    * @param page 页面数据
    * @param zoom 用户缩放倍数（默认 1.0）
+   * @param translateX 水平平移偏移
+   * @param translateY 垂直平移偏移
+   * @param onComplete 渲染完成回调（可选）
+   * @param isCurrentRender 判断是否为当前渲染版本的守卫函数（可选）
+   * @param viewport 渲染视口（可选）
+   * @returns 是否有后台渲染正在等待完成
    */
 
   static renderPage(
@@ -24,13 +31,16 @@ export class RenderUtil {
     page: PageDTO,
     zoom: number = 1.0,
     translateX: number = 0,
-    translateY: number = 0
-  ): void {
+    translateY: number = 0,
+    onComplete?: () => void,
+    isCurrentRender?: () => boolean,
+    viewport?: AnnotationRenderViewport
+  ): boolean {
     const canvasWidth = ctx.width ?? 0
     const canvasHeight = ctx.height ?? 0
 
     if (canvasWidth <= 0 || canvasHeight <= 0) {
-      return
+      return false
     }
 
     const pageWidthMm = page.width || 210
@@ -91,6 +101,12 @@ export class RenderUtil {
     )
     ctx.textAlign = 'start'
     ctx.textBaseline = 'alphabetic'
+
+    if (onComplete && (!isCurrentRender || isCurrentRender())) {
+      onComplete()
+    }
+
+    return false
   }
 
   /**
@@ -153,21 +169,47 @@ export class RenderUtil {
       }
 
       // ===== 1. 字体样式 =====
-      const fontSize = mmToPx(element.fontSize ?? 12) * scale * 2.5
+      const fontSize = mmToPx(element.fontSize ?? 12) * scale
       const fontFamily = element.fontFamily ?? 'sans-serif'
       const fontWeight = element.bold ? 'bold' : 'normal'
       const fontStyle = element.italic ? 'italic' : 'normal'
-      ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
+      ctx.font = `${fontStyle} ${fontWeight} ${fontSize*2.5}px ${fontFamily}`
 
       // ===== 2. 颜色 =====
       ctx.fillStyle = element.color ?? '#000000'
 
-      // ===== 3. 水平对齐 =====
+      // ===== 3. 对齐方式 =====
       ctx.textAlign = 'left'
       ctx.textBaseline = 'top'
 
-      // ===== 4. 绘制文字 =====
-      ctx.fillText(content, x, y)
+      // ===== 4. 字间距和行距 =====
+      const letterSpacingPx = mmToPx(element.letterSpacingMm ?? 0) * scale
+      const lineSpacingPx = mmToPx(element.lineSpacingMm ?? 0) * scale
+
+      // ===== 5. 分行绘制 =====
+      const lines = content.split('\n')
+      const lineHeight = fontSize + lineSpacingPx
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        let lineY = y + i * lineHeight
+        if(i==0){
+          lineY = y
+        }
+
+        // 如果没有字间距，直接绘制整行
+        if (letterSpacingPx === 0) {
+          ctx.fillText(line, x, lineY)
+        } else {
+          // 有字间距，逐字符绘制
+          let currentX = x
+          for (let j = 0; j < line.length; j++) {
+            const char = line.charAt(j)
+            ctx.fillText(char, currentX, lineY)
+            currentX += ctx.measureText(char).width + letterSpacingPx
+          }
+        }
+      }
 
     } catch (e) {
       console.warn('[RenderUtil] 渲染文本失败:', e)

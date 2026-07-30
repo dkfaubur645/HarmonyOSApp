@@ -1,7 +1,7 @@
 import { AppState } from '../store/AppState'
 import { router, promptAction } from '@kit.ArkUI'
 import { mmToPx } from '../utils/CoordinateUtil'
-import { PageDTO, AnnotationDTO, AnnotationReplyDTO, AnnotationType as OfdAnnotationType } from '../model/OfdTypes'
+import { PageDTO, AnnotationDTO, AnnotationReplyDTO, AnnotationType as OfdAnnotationType, ElementDTO } from '../model/OfdTypes'
 import { PageCanvas } from '../components/PageCanvas'
 import { Toolbar } from '../components/Toolbar'
 import { AnnotationPanel } from '../components/AnnotationPanel'
@@ -10,10 +10,8 @@ import { AnnotationToolConfig } from '../model/AnnotationUiTypes'
 import { OutlinePanel } from '../components/OutlinePanel'
 import { OutlineItem } from '../model/OfdTypes'
 import { PageJumpDialog } from '../components/PageJumpDialog'
-import { ThumbnailPanel } from '../components/ThumbnailPanel'
-import { EditToolbar } from '../components/EditToolbar'
 import { PagePanel } from '../components/PagePanel'
-import { EditToolItem } from '../model/EditToolTypes'
+import { ElementEditToolbar } from '../components/ElementEditToolbar'
 
 interface IDataSource {
   totalCount(): number
@@ -89,18 +87,23 @@ struct EditorPage {
   @State isAnnotationToolbarOpen: boolean = false
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
   @State translateX: number = 0
+  @State translateY: number = 0
   @State isOutlinePanelOpen: boolean = false
   @State outlines: OutlineItem[] = []
   @State isDragging: boolean = false
-  @State isThumbnailPanelOpen: boolean = false
-  @State isEditToolbarOpen: boolean = false
   @State isPagePanelOpen: boolean = false
   @State pages: PageDTO[] = []
   @State dataSource: PageDataSource = new PageDataSource([])
+  @State selectedElementId: string = ''
+  @State isElementToolbarOpen: boolean = false
+  @State isElementToolbarCollapsed: boolean = false
+  @State elementPropVersion: number = 0
+  @State pageDataVersion: number = 0
   private startX: number = 0
   private startTranslateX: number = 0
 
   private listScroller: Scroller = new Scroller()
+  private previousViewMode: 'single' | 'continuous' = 'continuous'
   private pageJumpDialogController: CustomDialogController = new CustomDialogController({
     builder: PageJumpDialog({
       pageCount: this.pageCount,
@@ -199,6 +202,113 @@ struct EditorPage {
   }
 
   // ============================================================
+  // 元素编辑：辅助方法
+  // ============================================================
+
+  private getCurrentPageForEditor(): PageDTO | undefined {
+    if (this.pages.length === 0) {
+      return undefined
+    }
+    const idx = Math.max(0, Math.min(this.currentPageIndex, this.pages.length - 1))
+    return this.pages[idx]
+  }
+
+  private getSelectedElement(): ElementDTO | null {
+    if (!this.selectedElementId) {
+      return null
+    }
+    const page = this.getCurrentPageForEditor()
+    if (!page || !page.elements) {
+      return null
+    }
+    for (const el of page.elements) {
+      if (el.id === this.selectedElementId) {
+        return el
+      }
+    }
+    return null
+  }
+
+  // ============================================================
+  // 元素编辑：操作处理
+  // ============================================================
+
+  handleElementClick(elementId: string | null): void {
+    if (!this.isEditing) {
+      return
+    }
+    if (!elementId) {
+      this.selectedElementId = ''
+      this.isElementToolbarOpen = false
+      this.state.setSelectedElement(undefined)
+      console.info('[EditorPage] 取消选中元素')
+    } else {
+      this.selectedElementId = elementId
+      this.isElementToolbarOpen = true
+      this.state.setSelectedElement(elementId)
+      console.info('[EditorPage] 选中元素:', elementId)
+    }
+  }
+
+  handleElementMove(elementId: string, newXmm: number, newYmm: number): void {
+    this.state.updateElement(elementId, { x: newXmm, y: newYmm })
+    console.info('[EditorPage] 元素移动:', elementId, '→', newXmm, ',', newYmm)
+  }
+
+  handleElementResize(elementId: string, newWidthMm: number, newHeightMm: number): void {
+    const el = this.getSelectedElement()
+    if (el) {
+      this.state.updateElement(elementId, { width: newWidthMm, height: newHeightMm })
+      console.info('[EditorPage] 元素缩放:', elementId, '→', newWidthMm, 'x', newHeightMm)
+    }
+  }
+
+  handleElementPropertyChange(elementId: string): void {
+    const el = this.getSelectedElement()
+    if (!el) {
+      return
+    }
+    // 同步更新到 AppState，确保数据一致性
+    this.state.updateElement(elementId, {
+      x: el.x,
+      y: el.y,
+      width: el.width,
+      height: el.height,
+      strokeColor: el.strokeColor,
+      strokeWidth: el.strokeWidth,
+      fillColor: el.fillColor,
+      strokeStyle: el.strokeStyle,
+      textContent: el.textContent,
+      fontColor: el.fontColor,
+      fontFamily: el.fontFamily,
+      fontSize: el.fontSize,
+      fontWeight: el.fontWeight,
+      fontStyle: el.fontStyle,
+      textAlign: el.textAlign,
+      letterSpacingMm: el.letterSpacingMm,
+      lineSpacingMm: el.lineSpacingMm
+    })
+    // 触发当前页重新赋值，确保 PageCanvas 获取最新数据
+    const currentIdx = this.currentPageIndex
+    const currentPage = this.pages[currentIdx]
+    // 创建新的 pages 数组引用（只替换当前页的位置）
+    const newPages = [...this.pages]
+    newPages[currentIdx] = currentPage
+    this.pages = newPages
+    this.dataSource.updateData(this.pages)
+    // 强制触发 UI 重新渲染
+    this.elementPropVersion++
+    this.pageDataVersion++
+    console.info('[EditorPage] 元素属性变更已同步:', elementId, '版本:', this.elementPropVersion)
+  }
+
+  handleElementClearSelection(): void {
+    this.selectedElementId = ''
+    this.isElementToolbarOpen = false
+    this.state.setSelectedElement(undefined)
+  }
+
+  // ============================================================
   // 水平平移相关方法
   // ============================================================
 
@@ -293,23 +403,27 @@ struct EditorPage {
 
     // 切换编辑模式
     this.isEditing = !this.isEditing
-    this.isEditToolbarOpen = this.isEditing
+
+    if (this.isEditing) {
+      // 进入编辑模式：保存当前视图模式并强制切换为单页模式
+      this.previousViewMode = this.viewMode
+      this.viewMode = 'single'
+      this.isElementToolbarCollapsed = false
+      console.info('[EditorPage] 进入编辑模式，强制切换为单页模式')
+    } else {
+      // 退出编辑模式：恢复之前的视图模式
+      this.viewMode = this.previousViewMode
+      this.selectedElementId = ''
+      this.isElementToolbarOpen = false
+      this.isElementToolbarCollapsed = false
+      this.state.setSelectedElement(undefined)
+      console.info('[EditorPage] 退出编辑模式，恢复视图模式:', this.viewMode)
+    }
 
     promptAction.showToast({
-      message: this.isEditing ? '进入编辑模式' : '退出编辑模式'
+      message: this.isEditing ? '进入编辑模式（单页）' : '退出编辑模式'
     })
     console.info('[EditorPage] 编辑模式:', this.isEditing)
-  }
-
-  handleCloseEditToolbar(): void {
-    this.isEditToolbarOpen = false
-  }
-
-  handleEditToolSelect(tool: EditToolItem): void {
-    console.info('[EditorPage] 选择编辑工具:', tool.type, tool.label)
-    promptAction.showToast({
-      message: '选择: ' + tool.label
-    })
   }
 
   handleOpenPagePanel(): void {
@@ -338,6 +452,12 @@ struct EditorPage {
   }
 
   handleToggleView(): void {
+    // 编辑模式下禁止切换视图模式
+    if (this.isEditing) {
+      promptAction.showToast({ message: '编辑模式下仅支持单页模式' })
+      console.info('[EditorPage] 编辑模式下禁止切换视图模式')
+      return
+    }
     this.viewMode = this.viewMode === 'continuous' ? 'single' : 'continuous'
     promptAction.showToast({
       message: this.viewMode === 'continuous' ? '连续阅读模式' : '单页阅读模式'
@@ -350,7 +470,9 @@ struct EditorPage {
     // 如果当前在编辑模式，先退出编辑模式
     if (this.isEditing) {
       this.isEditing = false
-      this.isEditToolbarOpen = false
+      this.selectedElementId = ''
+      this.isElementToolbarOpen = false
+      this.state.setSelectedElement(undefined)
     }
 
     // 切换标注类型
@@ -469,33 +591,6 @@ struct EditorPage {
     this.isOutlinePanelOpen = false
   }
 
-  handleToggleThumbnailPanel(): void {
-    this.isThumbnailPanelOpen = !this.isThumbnailPanelOpen
-    console.info('[EditorPage] 缩略图面板:', this.isThumbnailPanelOpen ? '打开' : '关闭')
-  }
-
-  handleCloseThumbnailPanel(): void {
-    this.isThumbnailPanelOpen = false
-  }
-
-  handleThumbnailJumpToPage(pageIndex: number): void {
-    this.goToPage(pageIndex)
-  }
-
-  handleThumbnailPagesReordered(pages: PageDTO[]): void {
-    this.state.setPages(pages)
-    this.pages = [...pages]
-    this.dataSource.updateData(this.pages)
-    this.pageCount = pages.length
-    if (this.currentPageIndex >= pages.length) {
-      this.currentPageIndex = pages.length - 1
-    }
-    promptAction.showToast({
-      message: '页面顺序已更新'
-    })
-    console.info('[EditorPage] 页面顺序已重排，共', pages.length, '页')
-  }
-
   handleSearch(): void {
     promptAction.showToast({
       message: '搜索功能 (待实现)'
@@ -543,7 +638,7 @@ struct EditorPage {
           onSave: () => { this.handleSave() },
           onExport: () => { this.handleExport() },
           onToggleOutline: () => { this.handleToggleOutline() },
-          onToggleThumbnail: () => { this.handleToggleThumbnailPanel() },
+          onTogglePagePanel: () => { this.handleOpenPagePanel() },
           onSearch: () => { this.handleSearch() },
 
           onZoomIn: () => { this.handleZoomIn() },
@@ -564,16 +659,40 @@ struct EditorPage {
             LazyForEach(this.dataSource, (page: PageDTO, index: number) => {
               ListItem() {
                 Column() {
-                  PageCanvas({
-                    page: page,
-                    zoom: this.zoom,
-                    pageIndex: index,
-                    annotations: this.annotations.filter(a => a.pageIndex === index),
-                    selectedAnnotationId: this.selectedAnnotationId,
-                    translateX: this.translateX
-                  })
-                    .width('100%')
-                    .height(this.calcPageHeight(page))
+                  Stack() {
+                    PageCanvas({
+                      page: page,
+                      zoom: this.zoom,
+                      pageIndex: index,
+                      annotations: this.annotations.filter(a => a.pageIndex === index),
+                      selectedAnnotationId: this.selectedAnnotationId,
+                      selectedElementId: this.currentPageIndex === index ? this.selectedElementId : '',
+                      translateX: this.translateX,
+                      translateY: this.translateY,
+                      annotationEnabled: !!this.selectedAnnotationType,
+                      isEditing: this.isEditing && this.currentPageIndex === index,
+                      forceRerenderVersion: this.elementPropVersion,
+                      dataVersion: this.pageDataVersion,
+                      onElementClick: (elementId: string | null) => {
+                        if (this.currentPageIndex === index) {
+                          this.handleElementClick(elementId)
+                        }
+                      },
+                      onElementMove: (id: string, x: number, y: number) => {
+                        if (this.currentPageIndex === index) {
+                          this.handleElementMove(id, x, y)
+                        }
+                      },
+                      onElementResize: (id: string, w: number, h: number) => {
+                        if (this.currentPageIndex === index) {
+                          this.handleElementResize(id, w, h)
+                        }
+                      }
+                    })
+                      .width('100%')
+                      .height(this.calcPageHeight(page))
+                  }
+                  .width('100%')
                 }
                 .width('100%')
               }
@@ -587,6 +706,8 @@ struct EditorPage {
               this.currentPageIndex = start
               this.state.goToPage(start)
               this.translateX = 0
+              this.selectedElementId = ''
+              this.isElementToolbarOpen = false
               console.info('[EditorPage] 滚动到第 ' + (start + 1) + ' 页')
             }
           })
@@ -602,16 +723,34 @@ struct EditorPage {
           })
         } else {
           Column() {
-            PageCanvas({
-              page: this.dataSource.getData(this.currentPageIndex),
-              zoom: this.zoom,
-              pageIndex: this.currentPageIndex,
-              annotations: this.annotations.filter(a => a.pageIndex === this.currentPageIndex),
-              selectedAnnotationId: this.selectedAnnotationId,
-              translateX: this.translateX
-            })
-              .width('100%')
-              .height(this.calcPageHeight(this.dataSource.getData(this.currentPageIndex)))
+            Stack() {
+              PageCanvas({
+                page: this.dataSource.getData(this.currentPageIndex),
+                zoom: this.zoom,
+                pageIndex: this.currentPageIndex,
+                annotations: this.annotations.filter(a => a.pageIndex === this.currentPageIndex),
+                selectedAnnotationId: this.selectedAnnotationId,
+                selectedElementId: this.selectedElementId,
+                translateX: this.translateX,
+                translateY: this.translateY,
+                annotationEnabled: !!this.selectedAnnotationType,
+                isEditing: this.isEditing,
+                forceRerenderVersion: this.elementPropVersion,
+                dataVersion: this.pageDataVersion,
+                onElementClick: (elementId: string | null) => {
+                  this.handleElementClick(elementId)
+                },
+                onElementMove: (id: string, x: number, y: number) => {
+                  this.handleElementMove(id, x, y)
+                },
+                onElementResize: (id: string, w: number, h: number) => {
+                  this.handleElementResize(id, w, h)
+                }
+              })
+                .width('100%')
+                .height(this.calcPageHeight(this.dataSource.getData(this.currentPageIndex)))
+            }
+            .width('100%')
           }
           .width('100%')
           .layoutWeight(1)
@@ -638,20 +777,69 @@ struct EditorPage {
             onClose: () => { this.handleCloseAnnotationToolbar() }
           })
         }
-
-        if (this.isEditToolbarOpen) {
-          EditToolbar({
-            onToolSelect: (tool: EditToolItem) => {
-              this.handleEditToolSelect(tool)
-            },
-            onClose: () => { this.handleCloseEditToolbar() },
-            onOpenPagePanel: () => { this.handleOpenPagePanel() }
-          })
-        }
       }
       .width('100%')
       .height('100%')
       .backgroundColor('#FFFFFF')
+
+      // 悬浮式编辑菜单栏（不占布局空间）
+      if (this.isEditing && this.isElementToolbarOpen && this.selectedElementId) {
+        Column() {
+          // 收起/展开控制条
+          Row() {
+            Text(this.isElementToolbarCollapsed ? '▲ 展开' : '▼ 收起')
+              .fontSize(12)
+              .fontColor('#86909C')
+              .width(60)
+              .textAlign(TextAlign.Center)
+
+            Text('元素编辑')
+              .fontSize(13)
+              .fontColor('#4E5969')
+              .layoutWeight(1)
+
+            Button() {
+              Text(this.isElementToolbarCollapsed ? '▲' : '▼')
+                .fontSize(12)
+                .fontColor('#4E5969')
+            }
+            .type(ButtonType.Normal)
+            .backgroundColor(Color.Transparent)
+            .width(32)
+            .height(24)
+            .padding(0)
+            .onClick(() => {
+              this.isElementToolbarCollapsed = !this.isElementToolbarCollapsed
+            })
+          }
+          .width('100%')
+          .height(32)
+          .padding({ left: 12, right: 8 })
+          .justifyContent(FlexAlign.Center)
+
+          // 展开时显示工具栏内容
+          if (!this.isElementToolbarCollapsed) {
+            if (this.getSelectedElement()) {
+              ElementEditToolbar({
+                element: this.getSelectedElement() as ElementDTO,
+                onElementPropertyChange: (elementId: string) => {
+                  this.handleElementPropertyChange(elementId)
+                }
+              })
+                .width('100%')
+                .layoutWeight(1)
+            }
+          }
+        }
+        .width('100%')
+        .height(this.isElementToolbarCollapsed ? 32 : '35%')
+        .backgroundColor('#FFFFFF')
+        .borderRadius({ topLeft: 16, topRight: 16 })
+        .shadow({ radius: 12, color: '#33000000', offsetY: -4 })
+        .position({ x: 0, y: '100%' })
+        .translate({ x: 0, y: this.isElementToolbarCollapsed ? '-100%' : '-100%' })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
+      }
 
       if (this.isAnnotationPanelOpen) {
         Column()
@@ -711,33 +899,9 @@ struct EditorPage {
         .height('100%')
       }
 
-      if (this.isThumbnailPanelOpen) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor('#00000033')
-          .onClick(() => { this.handleCloseThumbnailPanel() })
-
-        ThumbnailPanel({
-          pages: this.pages,
-          currentPageIndex: this.currentPageIndex,
-          isVisible: this.isThumbnailPanelOpen,
-
-          onClose: () => { this.handleCloseThumbnailPanel() },
-          onJumpToPage: (pageIndex: number) => {
-            this.handleThumbnailJumpToPage(pageIndex)
-          },
-          onPagesReordered: (pages: PageDTO[]) => {
-            this.handleThumbnailPagesReordered(pages)
-          }
-        })
-        .position({ left: 0, top: 0 })
-        .height('100%')
-      }
-
       if (this.isPagePanelOpen) {
         PagePanel({
-          pages: $pages,
+          pages: this.pages,
           currentPageIndex: this.currentPageIndex,
 
           onClose: () => { this.handleClosePagePanel() },
