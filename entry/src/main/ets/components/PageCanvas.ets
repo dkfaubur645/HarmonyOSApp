@@ -37,6 +37,11 @@ export struct PageCanvas {
   // ===== 数据版本控制 =====
   @Prop @Watch('onDataVersionChange') dataVersion: number = 0
 
+  // ===== 搜索高亮相关属性 =====
+  @Prop @Watch('onSearchHighlightChange') searchHighlightElementId: string = ''
+  @Prop searchMatchStart: number = 0
+  @Prop searchMatchEnd: number = 0
+
   // ===== 回调 =====
   onAnnotationGesture?: (
     pageIndex: number,
@@ -113,6 +118,11 @@ export struct PageCanvas {
     this.render()
   }
 
+  private onSearchHighlightChange(): void {
+    console.info('[PageCanvas] 搜索高亮变化:', this.searchHighlightElementId)
+    this.render()
+  }
+
   build() {
     Canvas(this.context)
       .width('100%')
@@ -186,6 +196,7 @@ export struct PageCanvas {
       this.translateY,
       () => {
         if (isCurrentRender()) {
+          this.drawSearchHighlight(viewport)
           this.renderAnnotations(viewport)
           if (this.isEditing) {
             this.drawSelectedElementBorder(viewport)
@@ -198,6 +209,7 @@ export struct PageCanvas {
     )
 
     if (!backgroundPending) {
+      this.drawSearchHighlight(viewport)
       this.renderAnnotations(viewport)
       if (this.isEditing) {
         this.drawSelectedElementBorder(viewport)
@@ -738,6 +750,51 @@ export struct PageCanvas {
         break
     }
     return result
+  }
+
+  // ============================================================
+  // 搜索高亮绘制
+  // ============================================================
+
+  private drawSearchHighlight(viewport: AnnotationRenderViewport): void {
+    if (!this.searchHighlightElementId) {
+      return
+    }
+
+    const element: ElementDTO | null = this.findElementById(this.searchHighlightElementId)
+    if (!element) {
+      return
+    }
+
+    const bounds: RectBounds = ElementHitTestUtil.getElementBoundsPx(
+      element, viewport.scale, viewport.offsetX, viewport.offsetY
+    )
+
+    this.context.save()
+
+    const padding: number = 2
+    this.context.strokeStyle = '#FF9500'
+    this.context.lineWidth = 2
+    this.context.strokeRect(
+      bounds.x - padding,
+      bounds.y - padding,
+      bounds.width + padding * 2,
+      bounds.height + padding * 2
+    )
+
+    this.context.restore()
+  }
+
+  private findElementById(elementId: string): ElementDTO | null {
+    if (!this.page || !this.page.elements) {
+      return null
+    }
+    for (const element of this.page.elements) {
+      if (element.id === elementId) {
+        return element
+      }
+    }
+    return null
   }
 
   private hitTestHandle(touchX: number, touchY: number, bounds: RectBounds): HandleType | null {

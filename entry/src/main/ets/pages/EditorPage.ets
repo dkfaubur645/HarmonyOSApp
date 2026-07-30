@@ -1,7 +1,7 @@
 import { AppState } from '../store/AppState'
 import { router, promptAction } from '@kit.ArkUI'
 import { mmToPx } from '../utils/CoordinateUtil'
-import { PageDTO, AnnotationDTO, AnnotationReplyDTO, AnnotationType as OfdAnnotationType, ElementDTO } from '../model/OfdTypes'
+import { PageDTO, AnnotationDTO, AnnotationReplyDTO, AnnotationType as OfdAnnotationType, ElementDTO, SearchResult } from '../model/OfdTypes'
 import { PageCanvas } from '../components/PageCanvas'
 import { Toolbar } from '../components/Toolbar'
 import { AnnotationPanel } from '../components/AnnotationPanel'
@@ -99,6 +99,13 @@ struct EditorPage {
   @State isElementToolbarCollapsed: boolean = false
   @State elementPropVersion: number = 0
   @State pageDataVersion: number = 0
+  @State isSearchPanelOpen: boolean = false
+  @State searchKeyword: string = ''
+  @State searchResults: SearchResult[] = []
+  @State currentSearchIndex: number = 0
+  @State searchHighlightElementId: string = ''
+  @State searchMatchStart: number = 0
+  @State searchMatchEnd: number = 0
   private startX: number = 0
   private startTranslateX: number = 0
 
@@ -592,9 +599,123 @@ struct EditorPage {
   }
 
   handleSearch(): void {
-    promptAction.showToast({
-      message: '搜索功能 (待实现)'
-    })
+    this.isSearchPanelOpen = true
+  }
+
+  handleCloseSearchPanel(): void {
+    this.isSearchPanelOpen = false
+    this.searchKeyword = ''
+    this.searchResults = []
+    this.currentSearchIndex = 0
+    this.searchHighlightElementId = ''
+    this.searchMatchStart = 0
+    this.searchMatchEnd = 0
+  }
+
+  handleSearchKeywordChange(keyword: string): void {
+    this.searchKeyword = keyword
+    this.performSearch(keyword)
+  }
+
+  performSearch(keyword: string): void {
+    const trimmedKeyword = keyword.trim()
+    if (trimmedKeyword === '') {
+      this.searchResults = []
+      this.currentSearchIndex = 0
+      this.searchHighlightElementId = ''
+      this.searchMatchStart = 0
+      this.searchMatchEnd = 0
+      return
+    }
+
+    const lowerKeyword = trimmedKeyword.toLowerCase()
+    const results: SearchResult[] = []
+
+    for (let pageIdx = 0; pageIdx < this.pages.length; pageIdx++) {
+      const page = this.pages[pageIdx]
+      if (!page.elements) {
+        continue
+      }
+      for (const element of page.elements) {
+        const searchText = this.getElementSearchText(element)
+        if (searchText === '') {
+          continue
+        }
+        const lowerText = searchText.toLowerCase()
+        let searchFrom = 0
+        while (true) {
+          const foundIdx = lowerText.indexOf(lowerKeyword, searchFrom)
+          if (foundIdx === -1) {
+            break
+          }
+          const result: SearchResult = {
+            pageIndex: pageIdx,
+            elementId: element.id,
+            text: searchText,
+            matchStart: foundIdx,
+            matchEnd: foundIdx + trimmedKeyword.length
+          }
+          results.push(result)
+          searchFrom = foundIdx + trimmedKeyword.length
+        }
+      }
+    }
+
+    this.searchResults = results
+    this.currentSearchIndex = results.length > 0 ? 0 : 0
+    if (results.length > 0) {
+      this.jumpToSearchResult(0)
+    } else {
+      this.searchHighlightElementId = ''
+    }
+    console.info('[EditorPage] 搜索完成, 关键词:', trimmedKeyword, '匹配数:', results.length)
+  }
+
+  private getElementSearchText(element: ElementDTO): string {
+    if (element.textContent && element.textContent !== '') {
+      return element.textContent
+    }
+    if (element.content && element.content !== '') {
+      return element.content
+    }
+    return ''
+  }
+
+  goToPrevResult(): void {
+    if (this.searchResults.length === 0) {
+      return
+    }
+    let newIndex = this.currentSearchIndex - 1
+    if (newIndex < 0) {
+      newIndex = this.searchResults.length - 1
+    }
+    this.currentSearchIndex = newIndex
+    this.jumpToSearchResult(newIndex)
+  }
+
+  goToNextResult(): void {
+    if (this.searchResults.length === 0) {
+      return
+    }
+    let newIndex = this.currentSearchIndex + 1
+    if (newIndex >= this.searchResults.length) {
+      newIndex = 0
+    }
+    this.currentSearchIndex = newIndex
+    this.jumpToSearchResult(newIndex)
+  }
+
+  private jumpToSearchResult(index: number): void {
+    if (index < 0 || index >= this.searchResults.length) {
+      return
+    }
+    const result = this.searchResults[index]
+    this.searchHighlightElementId = result.elementId
+    this.searchMatchStart = result.matchStart
+    this.searchMatchEnd = result.matchEnd
+    this.goToPage(result.pageIndex)
+    console.info('[EditorPage] 跳转到搜索结果', index + 1, '/', this.searchResults.length,
+      '页码:', result.pageIndex + 1, '元素:', result.elementId)
   }
 
   handlePageJump(): void {
@@ -673,6 +794,9 @@ struct EditorPage {
                       isEditing: this.isEditing && this.currentPageIndex === index,
                       forceRerenderVersion: this.elementPropVersion,
                       dataVersion: this.pageDataVersion,
+                      searchHighlightElementId: this.searchHighlightElementId,
+                      searchMatchStart: this.searchMatchStart,
+                      searchMatchEnd: this.searchMatchEnd,
                       onElementClick: (elementId: string | null) => {
                         if (this.currentPageIndex === index) {
                           this.handleElementClick(elementId)
@@ -737,6 +861,9 @@ struct EditorPage {
                 isEditing: this.isEditing,
                 forceRerenderVersion: this.elementPropVersion,
                 dataVersion: this.pageDataVersion,
+                searchHighlightElementId: this.searchHighlightElementId,
+                searchMatchStart: this.searchMatchStart,
+                searchMatchEnd: this.searchMatchEnd,
                 onElementClick: (elementId: string | null) => {
                   this.handleElementClick(elementId)
                 },
@@ -779,8 +906,13 @@ struct EditorPage {
         }
       }
       .width('100%')
-      .height('100%')
-      .backgroundColor('#FFFFFF')
+    .height('100%')
+    .backgroundColor('#FFFFFF')
+
+      // 搜索浮窗
+      if (this.isSearchPanelOpen) {
+        this.SearchPanel()
+      }
 
       // 悬浮式编辑菜单栏（不占布局空间）
       if (this.isEditing && this.isElementToolbarOpen && this.selectedElementId) {
@@ -946,5 +1078,120 @@ struct EditorPage {
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  SearchPanel() {
+    Row() {
+      Row() {
+        Image($r('app.media.ic_search'))
+          .width(18)
+          .height(18)
+          .fillColor('#86909C')
+          .margin({ right: 8 })
+
+        TextInput({ placeholder: '搜索文字内容', text: this.searchKeyword })
+          .layoutWeight(1)
+          .fontSize(14)
+          .fontColor('#1F2329')
+          .placeholderColor('#C9CDD4')
+          .backgroundColor(Color.Transparent)
+          .borderRadius(0)
+          .onChange((value: string) => {
+            this.handleSearchKeywordChange(value)
+          })
+          .onSubmit(() => {
+            console.info('[EditorPage] 搜索提交')
+          })
+
+        if (this.searchKeyword.length > 0) {
+          Button() {
+            Text('✕')
+              .fontSize(12)
+              .fontColor('#86909C')
+          }
+          .width(20)
+          .height(20)
+          .backgroundColor(Color.Transparent)
+          .padding(0)
+          .margin({ left: 4 })
+          .onClick(() => {
+            this.handleSearchKeywordChange('')
+          })
+        }
+      }
+      .layoutWeight(1)
+      .height(32)
+      .padding({ left: 10, right: 10 })
+      .backgroundColor('#F2F3F5')
+      .borderRadius(16)
+      .alignItems(VerticalAlign.Center)
+
+      if (this.searchResults.length > 0) {
+        Text((this.currentSearchIndex + 1) + '/' + this.searchResults.length)
+          .fontSize(13)
+          .fontColor('#4E5969')
+          .margin({ left: 12, right: 8 })
+          .width(50)
+          .textAlign(TextAlign.Center)
+
+        Button() {
+          Text('▲')
+            .fontSize(10)
+            .fontColor('#4E5969')
+        }
+        .width(28)
+        .height(28)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(14)
+        .padding(0)
+        .enabled(this.searchResults.length > 0)
+        .margin({ right: 4 })
+        .onClick(() => {
+          this.goToPrevResult()
+        })
+
+        Button() {
+          Text('▼')
+            .fontSize(10)
+            .fontColor('#4E5969')
+        }
+        .width(28)
+        .height(28)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(14)
+        .padding(0)
+        .enabled(this.searchResults.length > 0)
+        .margin({ right: 8 })
+        .onClick(() => {
+          this.goToNextResult()
+        })
+      } else if (this.searchKeyword.trim().length > 0) {
+        Text('无结果')
+          .fontSize(13)
+          .fontColor('#86909C')
+          .margin({ left: 12, right: 12 })
+      }
+
+      Button() {
+        Text('✕')
+          .fontSize(14)
+          .fontColor('#4E5969')
+      }
+      .width(32)
+      .height(32)
+      .backgroundColor(Color.Transparent)
+      .borderRadius(16)
+      .padding(0)
+      .onClick(() => {
+        this.handleCloseSearchPanel()
+      })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor('#FFFFFF')
+    .shadow({ radius: 8, color: '#1A000000', offsetY: 2 })
+    .position({ x: 0, top: 48 })
+    .alignItems(VerticalAlign.Center)
   }
 }
