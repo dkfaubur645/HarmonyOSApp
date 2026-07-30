@@ -1507,6 +1507,8 @@ struct EditorPage {
                     selectedElementId: this.selectedElementId,
                     dataVersion: this.elementDataVersion,
                     forceRerenderVersion: this.forceRerenderVersion,
+                    searchHighlightElementId: this.searchHighlightElementId,
+                    searchHighlightPageIndex: this.searchHighlightPageIndex,
                     annotationEnabled: this.selectedAnnotationType !== '',
                     onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                       endX: number, endY: number, points: AnnotationPoint[]) => {
@@ -1543,6 +1545,7 @@ struct EditorPage {
           .width('100%')
           .layoutWeight(1)
           .padding(0)
+          .enableScrollInteraction(!this.isEditing)
           .onScrollIndex((start: number, end: number) => {
             if (start !== this.currentPageIndex) {
               this.currentPageIndex = start
@@ -1564,6 +1567,8 @@ struct EditorPage {
               selectedElementId: this.selectedElementId,
               dataVersion: this.elementDataVersion,
               forceRerenderVersion: this.forceRerenderVersion,
+              searchHighlightElementId: this.searchHighlightElementId,
+              searchHighlightPageIndex: this.searchHighlightPageIndex,
               annotationEnabled: this.selectedAnnotationType !== '',
               onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                 endX: number, endY: number, points: AnnotationPoint[]) => {
@@ -1637,6 +1642,43 @@ struct EditorPage {
       .width('100%')
       .height('100%')
       .backgroundColor('#FFFFFF')
+
+      // 编辑模式：列表滑动已禁用，用竖向滑动条翻页（复用缩放滑块样式）
+      if (this.isEditing && this.viewMode === 'continuous' && this.pageCount > 1) {
+        Column() {
+          Text((this.currentPageIndex + 1) + '/' + this.pageCount)
+            .fontSize(10)
+            .fontColor('#4E5969')
+            .margin({ bottom: 6 })
+          Slider({
+            value: this.currentPageIndex,
+            min: 0,
+            max: Math.max(0, this.pageCount - 1),
+            step: 1,
+            style: SliderStyle.OutSet,
+            direction: Axis.Vertical
+          })
+            .width(40)
+            .layoutWeight(1)
+            .selectedColor('#E86F17')
+            .trackColor('#E5E6EB')
+            .onChange((value: number) => {
+              const idx: number = Math.round(value)
+              if (idx !== this.currentPageIndex && idx >= 0 && idx < this.pageCount) {
+                this.listScroller.scrollToIndex(idx)
+              }
+            })
+        }
+        .width(36)
+        .height('45%')
+        .padding({ top: 8, bottom: 8 })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .borderRadius(18)
+        .backgroundColor('#FFFFFF')
+        .shadow({ radius: 8, color: '#1F232933', offsetX: 0, offsetY: 2 })
+        .position({ right: 10, top: '20%' })
+      }
 
       if (this.isAnnotationPanelOpen) {
         Column()
@@ -1712,46 +1754,91 @@ struct EditorPage {
       }
 
       if (this.isSearchPanelOpen) {
+        // 顶部菜单栏下方、画布右上角的悬浮搜索条
         Row() {
-          TextInput({ text: this.searchKeyword, placeholder: '搜索文档文字' })
-            .layoutWeight(1)
-            .height(38)
-            .backgroundColor('#F2F3F5')
-            .borderRadius(19)
-            .onChange((value: string) => {
-              this.handleSearchKeywordChange(value)
-            })
+          Row({ space: 4 }) {
+            Image($r('app.media.ic_search'))
+              .width(18)
+              .height(18)
+              .fillColor('#86909C')
 
-          Text(this.searchResults.length === 0
-            ? (this.searchKeyword.trim().length === 0 ? '0/0' : '无结果')
-            : String(this.currentSearchIndex + 1) + '/' + String(this.searchResults.length))
-            .fontSize(13)
-            .fontColor('#4E5969')
-            .width(52)
-            .textAlign(TextAlign.Center)
+            TextInput({ text: this.searchKeyword, placeholder: '搜索文档文字' })
+              .layoutWeight(1)
+              .height(34)
+              .fontSize(14)
+              .backgroundColor('#F2F3F5')
+              .borderRadius(17)
+              .padding({ left: 12, right: 12 })
+              .onChange((value: string) => {
+                this.handleSearchKeywordChange(value)
+              })
 
-          Button('‹')
-            .width(34)
-            .height(34)
-            .enabled(this.searchResults.length > 0)
-            .onClick(() => { this.goToPreviousSearchResult() })
+            if (this.searchKeyword.length > 0) {
+              Text('✕')
+                .fontSize(13)
+                .width(24)
+                .height(34)
+                .textAlign(TextAlign.Center)
+                .fontColor('#86909C')
+                .onClick(() => {
+                  this.handleSearchKeywordChange('')
+                })
+            }
 
-          Button('›')
-            .width(34)
-            .height(34)
-            .enabled(this.searchResults.length > 0)
-            .onClick(() => { this.goToNextSearchResult() })
+            Text(this.searchResults.length === 0
+              ? (this.searchKeyword.trim().length === 0 ? '0/0' : '无结果')
+              : String(this.currentSearchIndex + 1) + '/' + String(this.searchResults.length))
+              .fontSize(13)
+              .fontColor('#4E5969')
+              .width(44)
+              .textAlign(TextAlign.Center)
 
-          Button('关闭')
-            .height(34)
-            .onClick(() => { this.handleCloseSearchPanel() })
-        }
-          .width('94%')
-          .padding(8)
+            Text('▲')
+              .fontSize(13)
+              .width(26)
+              .height(34)
+              .textAlign(TextAlign.Center)
+              .fontColor(this.searchResults.length > 0 ? '#4E5969' : '#C5C7CB')
+              .onClick(() => {
+                if (this.searchResults.length > 0) {
+                  this.goToPreviousSearchResult()
+                }
+              })
+
+            Text('▼')
+              .fontSize(13)
+              .width(26)
+              .height(34)
+              .textAlign(TextAlign.Center)
+              .fontColor(this.searchResults.length > 0 ? '#4E5969' : '#C5C7CB')
+              .onClick(() => {
+                if (this.searchResults.length > 0) {
+                  this.goToNextSearchResult()
+                }
+              })
+
+            Text('✕')
+              .fontSize(15)
+              .width(26)
+              .height(34)
+              .textAlign(TextAlign.Center)
+              .fontColor('#86909C')
+              .onClick(() => {
+                this.handleCloseSearchPanel()
+              })
+          }
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
           .backgroundColor('#FFFFFF')
-          .borderRadius(12)
-          .shadow({ radius: 8, color: '#33000000', offsetY: 3 })
-          .position({ x: '3%', y: 56 })
+          .borderRadius(16)
+          .shadow({ radius: 12, color: '#331F2329', offsetY: 3 })
+          .width('92%')
+          .constraintSize({ maxWidth: 560 })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .padding({ right: 10 })
+        .position({ x: 0, y: 56 })
+        .hitTestBehavior(HitTestMode.Transparent)
       }
 
       if (this.isReplyPanelOpen) {

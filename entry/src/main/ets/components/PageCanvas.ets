@@ -30,6 +30,9 @@ export struct PageCanvas {
   @Prop @Watch('onForceRerender') forceRerenderVersion: number = 0
   @Prop @Watch('onDataVersionChange') dataVersion: number = 0
 
+  @Prop @Watch('onForceRerender') searchHighlightElementId: string = ''
+  @Prop @Watch('onForceRerender') searchHighlightPageIndex: number = -1
+
   onAnnotationGesture?: (
     pageIndex: number,
     startX: number,
@@ -192,6 +195,7 @@ export struct PageCanvas {
             this.drawSelectedElementHandles(viewport)
             this.drawDeleteButton(viewport)
           }
+          this.drawSearchHighlight(viewport)
         }
       },
       isCurrentRender,
@@ -205,6 +209,7 @@ export struct PageCanvas {
         this.drawSelectedElementHandles(viewport)
         this.drawDeleteButton(viewport)
       }
+      this.drawSearchHighlight(viewport)
     }
   }
 
@@ -605,6 +610,37 @@ export struct PageCanvas {
       bounds.height + padding * 2
     )
     this.context.setLineDash([])
+    this.context.restore()
+  }
+
+  private drawSearchHighlight(viewport: AnnotationRenderViewport): void {
+    if (!this.searchHighlightElementId || this.searchHighlightPageIndex !== this.pageIndex ||
+      !this.page || !this.page.elements) {
+      return
+    }
+    let element: ElementDTO | null = null
+    for (const el of this.page.elements) {
+      if (el.id === this.searchHighlightElementId) {
+        element = el
+        break
+      }
+    }
+    if (!element) {
+      return
+    }
+    const bounds = ElementHitTestUtil.getElementBoundsPx(
+      element, viewport.scale, viewport.offsetX, viewport.offsetY
+    )
+    const padding: number = 2
+    this.context.save()
+    this.context.strokeStyle = '#FF9500'
+    this.context.lineWidth = 2
+    this.context.strokeRect(
+      bounds.x - padding,
+      bounds.y - padding,
+      bounds.width + padding * 2,
+      bounds.height + padding * 2
+    )
     this.context.restore()
   }
 
