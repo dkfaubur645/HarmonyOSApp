@@ -5,6 +5,7 @@ import {
   AnnotationRenderPoint,
   AnnotationRenderViewport
 } from '../model/AnnotationRenderTypes'
+import { StampCatalog, StampTemplate } from '../model/StampTypes'
 
 const ANNOTATION_MM_TO_PX: number = 3.78
 
@@ -85,8 +86,13 @@ export class AnnotationRenderEngine {
       case AnnotationType.FREEHAND:
         return [this.createPathCommand(annotation, bounds, converter)]
       case AnnotationType.STAMP:
-        bounds.type = 'STROKE_RECT'
-        return [bounds, this.createTextCommand('图章', bounds)]
+        const stamp: StampTemplate | undefined =
+          StampCatalog.findByImageBase64(annotation.stampBase64)
+        bounds.type = 'STAMP'
+        bounds.text = stamp === undefined ? '图章' : stamp.label
+        bounds.color = stamp === undefined ? bounds.color : stamp.color
+        bounds.opacity = annotation.opacity === undefined ? 1 : annotation.opacity
+        return [bounds]
       case AnnotationType.LINK:
         bounds.type = 'STROKE_RECT'
         return [bounds, this.createTextCommand('链接', bounds)]

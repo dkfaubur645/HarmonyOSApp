@@ -1,6 +1,6 @@
 export type AnnotationRenderCommandType =
   'FILL_RECT' | 'STROKE_RECT' | 'LINE' | 'POLYLINE' | 'POLYGON' |
-  'ELLIPSE' | 'TEXT' | 'SELECTION'
+  'ELLIPSE' | 'TEXT' | 'STAMP' | 'SELECTION'
 
 export class AnnotationRenderPoint {
   x: number

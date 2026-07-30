@@ -340,7 +340,19 @@
         context.fillText('STAMP', x + 4, y + 4);
         return;
       }
-      const source = raw.startsWith('data:') ? raw : 'data:image/png;base64,' + raw;
+      let source = raw;
+      if (!raw.startsWith('data:')) {
+        let mediaType = 'image/png';
+        try {
+          const prefix = atob(raw.slice(0, Math.min(raw.length, 160)));
+          if (prefix.includes('<svg')) {
+            mediaType = 'image/svg+xml';
+          }
+        } catch (_) {
+          mediaType = 'image/png';
+        }
+        source = 'data:' + mediaType + ';base64,' + raw;
+      }
       const cached = stampImageCache.get(source);
       if (cached && cached.complete) {
         context.drawImage(cached, x, y, width, height);

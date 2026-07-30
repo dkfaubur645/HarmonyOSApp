@@ -11,6 +11,7 @@ export struct AnnotationToolbar {
   @State private currentOpacity: number = 0.45
 
   onConfigChange: (config: AnnotationToolConfig) => void = (config: AnnotationToolConfig): void => {}
+  onStampRequest: () => void = (): void => {}
   onClose: () => void = (): void => {}
 
   aboutToAppear(): void {
@@ -60,6 +61,9 @@ export struct AnnotationToolbar {
               .onClick(() => {
                 this.currentType = item.type
                 this.notifyConfigChange()
+                if (item.type === 'STAMP') {
+                  this.onStampRequest()
+                }
               })
           }, (item: AnnotationToolItem) => item.type)
         }

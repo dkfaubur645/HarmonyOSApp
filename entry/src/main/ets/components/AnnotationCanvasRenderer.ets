@@ -49,10 +49,35 @@ export class AnnotationCanvasRenderer {
         context.font = String(command.fontSize) + 'px sans-serif'
         context.fillText(command.text, command.x, command.y)
         break
+      case 'STAMP':
+        this.drawStamp(context, command)
+        break
       default:
         break
     }
     context.restore()
+  }
+
+  private drawStamp(context: CanvasRenderingContext2D, command: AnnotationRenderCommand): void {
+    const inset: number = Math.max(2, Math.min(command.width, command.height) * 0.08)
+    context.fillStyle = command.color
+    context.fillRect(command.x, command.y, command.width, command.height)
+    context.strokeStyle = '#FFFFFF'
+    context.lineWidth = Math.max(1, inset * 0.45)
+    context.strokeRect(
+      command.x + inset, command.y + inset,
+      Math.max(1, command.width - inset * 2),
+      Math.max(1, command.height - inset * 2))
+    context.fillStyle = '#FFFFFF'
+    context.font = 'bold ' + String(Math.max(10, command.height * 0.42)) + 'px sans-serif'
+    context.textAlign = 'center'
+    context.textBaseline = 'middle'
+    context.fillText(
+      command.text,
+      command.x + command.width / 2,
+      command.y + command.height / 2)
+    context.textAlign = 'start'
+    context.textBaseline = 'alphabetic'
   }
 
   private drawPoints(context: CanvasRenderingContext2D,

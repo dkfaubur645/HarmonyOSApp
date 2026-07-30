@@ -31,6 +31,8 @@ import picker from '@ohos.file.picker'
 import { common } from '@kit.AbilityKit'
 import { AnnotationReplyPanel } from '../components/AnnotationReplyPanel'
 import { AnnotationInputPanel } from '../components/AnnotationInputPanel'
+import { StampPickerPanel } from '../components/StampPickerPanel'
+import { StampCatalog, StampTemplate } from '../model/StampTypes'
 import { DocumentAction, DocumentActionPanel } from '../components/DocumentActionPanel'
 import { DocumentManager } from '../business/DocumentManager'
 import {
@@ -121,6 +123,8 @@ struct EditorPage {
   @State replyAnnotationId: string = ''
   @State isReplyLoading: boolean = false
   @State isAnnotationInputOpen: boolean = false
+  @State isStampPickerOpen: boolean = false
+  @State selectedStampId: string = StampCatalog.defaultStamp().id
   @State annotationInputTitle: string = '批注内容'
   @State annotationInputPlaceholder: string = '请输入内容'
   @State isDocumentActionPanelOpen: boolean = false
@@ -323,6 +327,19 @@ struct EditorPage {
     console.info('[EditorPage] 批注配置更新:', config)
   }
 
+  handleOpenStampPicker(): void {
+    this.isStampPickerOpen = true
+  }
+
+  handleStampSelected(stamp: StampTemplate): void {
+    this.selectedStampId = stamp.id
+    this.annotationToolConfig = new AnnotationToolConfig(
+      AnnotationType.STAMP, stamp.color, this.annotationToolConfig.lineWidth, 1)
+    this.selectedAnnotationType = AnnotationType.STAMP
+    this.isAnnotationToolbarOpen = true
+    this.isStampPickerOpen = false
+  }
+
   handleAnnotationGesture(pageIndex: number, startX: number, startY: number,
     endX: number, endY: number, points: AnnotationPoint[]): void {
     console.info('[EditorPage] 批注手势坐标，页码: ' + String(pageIndex) +
@@ -332,6 +349,10 @@ struct EditorPage {
     const y: number = Math.min(startY, endY)
     const width: number = Math.abs(endX - startX)
     const height: number = Math.abs(endY - startY)
+    if (this.annotationToolConfig.type === AnnotationType.STAMP) {
+      this.createStampAnnotation(pageIndex, startX, startY, x, y, width, height)
+      return
+    }
     if (width < 0.5 || height < 0.5) {
       console.warn('[EditorPage] 矩形批注尺寸过小，已忽略')
       return
@@ -342,15 +363,24 @@ struct EditorPage {
         this.annotationToolConfig.type, pageIndex, x, y, width, height, points)
       return
     }
-    if (this.annotationToolConfig.type === AnnotationType.STAMP) {
-      const stampOptions: AnnotationDraftOptions = this.currentAnnotationOptions()
-      stampOptions.stampBase64 =
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-      this.createAnnotationWithOptions(
-        this.annotationToolConfig.type, pageIndex, x, y, width, height, stampOptions)
-      return
-    }
     this.createDragAnnotation(pageIndex, x, y, width, height, points)
+  }
+
+  private createStampAnnotation(pageIndex: number, startX: number, startY: number,
+    dragX: number, dragY: number, dragWidth: number, dragHeight: number): void {
+    const stamp: StampTemplate = StampCatalog.findById(this.selectedStampId)
+    const isClick: boolean = dragWidth < 0.5 || dragHeight < 0.5
+    const width: number = isClick ? 38 : dragWidth
+    const height: number = isClick ? 12 : dragHeight
+    const x: number = isClick ? Math.max(0, startX - width / 2) : dragX
+    const y: number = isClick ? Math.max(0, startY - height / 2) : dragY
+    const options: AnnotationDraftOptions = this.currentAnnotationOptions()
+    options.color = stamp.color
+    options.strokeColor = stamp.color
+    options.opacity = 1
+    options.stampBase64 = stamp.imageBase64
+    this.createAnnotationWithOptions(
+      AnnotationType.STAMP, pageIndex, x, y, width, height, options)
   }
 
   private needsAnnotationInput(type: OfdAnnotationType): boolean {
@@ -1184,6 +1214,7 @@ struct EditorPage {
             onConfigChange: (config: AnnotationToolConfig) => {
               this.handleAnnotationConfigChange(config)
             },
+            onStampRequest: () => { this.handleOpenStampPicker() },
             onClose: () => { this.handleCloseAnnotationToolbar() }
           })
         }
@@ -1262,6 +1293,21 @@ struct EditorPage {
           placeholder: this.annotationInputPlaceholder,
           onCancel: () => { this.closeAnnotationInput() },
           onSubmit: (value: string) => { this.submitAnnotationInput(value) }
+        })
+        .align(Alignment.Center)
+      }
+
+      if (this.isStampPickerOpen) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000066')
+          .onClick(() => { this.isStampPickerOpen = false })
+
+        StampPickerPanel({
+          selectedStampId: this.selectedStampId,
+          onSelect: (stamp: StampTemplate) => { this.handleStampSelected(stamp) },
+          onCancel: () => { this.isStampPickerOpen = false }
         })
         .align(Alignment.Center)
       }
