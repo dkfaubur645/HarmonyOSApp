@@ -7,7 +7,10 @@ import {
   AnnotationReplyDTO,
   AnnotationType as OfdAnnotationType,
   OfdDocumentDTO,
-  SignatureVerifyResult
+  SignatureVerifyResult,
+  ElementDTO,
+  OutlineItem,
+  SearchResult
 } from '../model/OfdTypes'
 import { PageCanvas } from '../components/PageCanvas'
 import { PdfViewer } from '../components/PdfViewer'
@@ -47,6 +50,10 @@ import {
   ProtectedDocumentResult,
   SignGmRequest
 } from '../model/SignWatermarkTypes'
+import { OutlinePanel } from '../components/OutlinePanel'
+import { PagePanel } from '../components/PagePanel'
+import { EditToolbar } from '../components/EditToolbar'
+import { EditToolItem } from '../model/EditToolTypes'
 
 class PendingAnnotationDraft {
   type: OfdAnnotationType = AnnotationType.TEXTBOX
@@ -87,6 +94,13 @@ class PageDataSource implements IDataSource {
 
   getData(index: number): PageDTO {
     return this.dataArray[index]
+  }
+
+  updateData(data: PageDTO[]): void {
+    this.dataArray = data
+    if (this.listener !== null) {
+      this.listener.onDataReloaded()
+    }
   }
 
   registerDataChangeListener(listener: DataChangeListener): void {
@@ -132,6 +146,14 @@ struct EditorPage {
   @State isDocumentPageInputOpen: boolean = false
   @State documentPageInputMode: string = ''
   @State isHighFidelityPreview: boolean = false
+  @State isOutlinePanelOpen: boolean = false
+  @State isPagePanelOpen: boolean = false
+  @State isSearchPanelOpen: boolean = false
+  @State searchKeyword: string = ''
+  @State searchResults: SearchResult[] = []
+  @State currentSearchIndex: number = 0
+  @State pages: PageDTO[] = []
+  @State outlines: OutlineItem[] = []
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
   private dataSource: PageDataSource = new PageDataSource([])
   private annotationManager: AnnotationManager | undefined = undefined
@@ -151,6 +173,8 @@ struct EditorPage {
     this.title = this.state.title
     this.pageCount = this.state.pages.length
     this.currentPageIndex = this.state.currentPageIndex
+    this.pages = [...this.state.pages]
+    this.outlines = [...this.state.outlines]
     this.dataSource = new PageDataSource(this.state.pages)
     this.isHighFidelityPreview =
       this.state.documentType === 'PDF' || this.state.pdfBase64.length > 0
@@ -1158,15 +1182,90 @@ struct EditorPage {
   }
 
   handleToggleOutline(): void {
-    promptAction.showToast({
-      message: '大纲功能 (待实现)'
-    })
+    this.isOutlinePanelOpen = !this.isOutlinePanelOpen
   }
 
   handleSearch(): void {
-    promptAction.showToast({
-      message: '搜索功能 (待实现)'
-    })
+    this.isSearchPanelOpen = true
+  }
+
+  handleCloseSearchPanel(): void {
+    this.isSearchPanelOpen = false
+    this.searchKeyword = ''
+    this.searchResults = []
+    this.currentSearchIndex = 0
+  }
+
+  handleSearchKeywordChange(keyword: string): void {
+    this.searchKeyword = keyword
+    const normalized: string = keyword.trim().toLowerCase()
+    if (normalized.length === 0) {
+      this.searchResults = []
+      this.currentSearchIndex = 0
+      return
+    }
+    const results: SearchResult[] = []
+    for (let pageIndex: number = 0; pageIndex < this.pages.length; pageIndex++) {
+      const elements: ElementDTO[] = this.pages[pageIndex].elements || []
+      for (const element of elements) {
+        const text: string = this.getElementSearchText(element)
+        const matchStart: number = text.toLowerCase().indexOf(normalized)
+        if (matchStart >= 0) {
+          results.push({
+            pageIndex: pageIndex,
+            elementId: element.id,
+            text: text,
+            matchStart: matchStart,
+            matchEnd: matchStart + normalized.length
+          })
+        }
+      }
+    }
+    this.searchResults = results
+    this.currentSearchIndex = 0
+    if (results.length > 0) {
+      this.goToPage(results[0].pageIndex)
+    }
+  }
+
+  private getElementSearchText(element: ElementDTO): string {
+    return element.textContent || element.content || ''
+  }
+
+  private goToPreviousSearchResult(): void {
+    if (this.searchResults.length === 0) {
+      return
+    }
+    this.currentSearchIndex =
+      (this.currentSearchIndex - 1 + this.searchResults.length) % this.searchResults.length
+    this.goToPage(this.searchResults[this.currentSearchIndex].pageIndex)
+  }
+
+  private goToNextSearchResult(): void {
+    if (this.searchResults.length === 0) {
+      return
+    }
+    this.currentSearchIndex = (this.currentSearchIndex + 1) % this.searchResults.length
+    this.goToPage(this.searchResults[this.currentSearchIndex].pageIndex)
+  }
+
+  private handleOpenPagePanel(): void {
+    this.isPagePanelOpen = true
+  }
+
+  private handlePagePanelPagesChanged(pages: PageDTO[]): void {
+    this.pages = [...pages]
+    this.state.setPages(this.pages)
+    this.pageCount = this.pages.length
+    this.dataSource.updateData(this.pages)
+    if (this.currentPageIndex >= this.pageCount) {
+      this.currentPageIndex = Math.max(0, this.pageCount - 1)
+      this.state.goToPage(this.currentPageIndex)
+    }
+  }
+
+  private handleEditToolSelect(tool: EditToolItem): void {
+    promptAction.showToast({ message: tool.label + '工具已选择' })
   }
 
   handlePageJump(): void {
@@ -1209,6 +1308,7 @@ struct EditorPage {
           onSave: () => { this.handleSave() },
           onExport: () => { this.handleExport() },
           onToggleOutline: () => { this.handleToggleOutline() },
+          onTogglePagePanel: () => { this.handleOpenPagePanel() },
           onSearch: () => { this.handleSearch() },
 
           onZoomIn: () => { this.handleZoomIn() },
@@ -1329,6 +1429,20 @@ struct EditorPage {
             onClose: () => { this.handleCloseAnnotationToolbar() }
           })
         }
+
+        if (this.isEditing) {
+          EditToolbar({
+            onToolSelect: (tool: EditToolItem) => {
+              this.handleEditToolSelect(tool)
+            },
+            onOpenPagePanel: () => {
+              this.handleOpenPagePanel()
+            },
+            onClose: () => {
+              this.handleToggleEdit()
+            }
+          })
+        }
       }
       .width('100%')
       .height('100%')
@@ -1367,6 +1481,87 @@ struct EditorPage {
         })
         .position({ right: 0, top: 0 })
         .height('100%')
+      }
+
+      if (this.isOutlinePanelOpen) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000033')
+          .onClick(() => { this.isOutlinePanelOpen = false })
+
+        OutlinePanel({
+          outlines: this.outlines,
+          currentPageIndex: this.currentPageIndex,
+          isLoading: this.state.isLoading,
+          errorMessage: this.state.errorMessage,
+          onClose: () => { this.isOutlinePanelOpen = false },
+          onJumpToPage: (pageIndex: number) => {
+            this.goToPage(pageIndex)
+            this.isOutlinePanelOpen = false
+          }
+        })
+          .position({ left: 0, top: 0 })
+          .height('100%')
+      }
+
+      if (this.isPagePanelOpen) {
+        PagePanel({
+          pages: this.pages,
+          currentPageIndex: this.currentPageIndex,
+          onClose: () => { this.isPagePanelOpen = false },
+          onPagesChanged: (pages: PageDTO[]) => {
+            this.handlePagePanelPagesChanged(pages)
+          },
+          onJumpToPage: (pageIndex: number) => {
+            this.goToPage(pageIndex)
+          }
+        })
+          .position({ left: 0, top: 0 })
+          .height('100%')
+      }
+
+      if (this.isSearchPanelOpen) {
+        Row() {
+          TextInput({ text: this.searchKeyword, placeholder: '搜索文档文字' })
+            .layoutWeight(1)
+            .height(38)
+            .backgroundColor('#F2F3F5')
+            .borderRadius(19)
+            .onChange((value: string) => {
+              this.handleSearchKeywordChange(value)
+            })
+
+          Text(this.searchResults.length === 0
+            ? (this.searchKeyword.trim().length === 0 ? '0/0' : '无结果')
+            : String(this.currentSearchIndex + 1) + '/' + String(this.searchResults.length))
+            .fontSize(13)
+            .fontColor('#4E5969')
+            .width(52)
+            .textAlign(TextAlign.Center)
+
+          Button('‹')
+            .width(34)
+            .height(34)
+            .enabled(this.searchResults.length > 0)
+            .onClick(() => { this.goToPreviousSearchResult() })
+
+          Button('›')
+            .width(34)
+            .height(34)
+            .enabled(this.searchResults.length > 0)
+            .onClick(() => { this.goToNextSearchResult() })
+
+          Button('关闭')
+            .height(34)
+            .onClick(() => { this.handleCloseSearchPanel() })
+        }
+          .width('94%')
+          .padding(8)
+          .backgroundColor('#FFFFFF')
+          .borderRadius(12)
+          .shadow({ radius: 8, color: '#33000000', offsetY: 3 })
+          .position({ x: '3%', y: 56 })
       }
 
       if (this.isReplyPanelOpen) {

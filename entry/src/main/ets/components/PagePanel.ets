@@ -59,8 +59,8 @@ struct PagePanelItem {
   @Prop itemWidth: number = 100
   @Prop itemHeight: number = 140
 
-  private onSelect: () => void = (): void => {}
-  private onBeginDrag: () => void = (): void => {}
+  onSelect: () => void = (): void => {}
+  onBeginDrag: () => void = (): void => {}
 
   @State thumbHeight: number = 0
   @State isThumbnailReady: boolean = false
@@ -89,7 +89,7 @@ struct PagePanelItem {
     if (!this.page || this.thumbHeight <= 0) {
       return
     }
-    RenderUtil.renderPage(this.thumbnailContext, this.page, 1.0, 0, 0)
+    RenderUtil.renderPage(this.thumbnailContext, this.page, 1.0)
     this.isThumbnailReady = true
   }
 

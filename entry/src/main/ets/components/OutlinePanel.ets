@@ -68,7 +68,7 @@ struct OutlineItemComponent {
   @Prop isSelected: boolean
   @Prop isExpanded: boolean
 
-  private onTap: () => void = (): void => {}
+  onTap: () => void = (): void => {}
 
   build() {
     Row({ space: 8 }) {
@@ -108,8 +108,8 @@ export struct OutlinePanel {
   @Prop isLoading: boolean = false
   @Prop errorMessage: string = ''
 
-  private onClose: () => void = (): void => {}
-  private onJumpToPage: (pageIndex: number) => void = (): void => {}
+  onClose: () => void = (): void => {}
+  onJumpToPage: (pageIndex: number) => void = (): void => {}
 
   @State selectedIndex: number = -1
   @State dataSource: OutlineDataSource = new OutlineDataSource([])
