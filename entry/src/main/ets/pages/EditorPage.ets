@@ -139,6 +139,8 @@ struct EditorPage {
   private documentManager: DocumentManager = new DocumentManager()
   private pendingAnnotationCreates: Promise<void>[] = []
   private pendingAnnotationDraft: PendingAnnotationDraft = new PendingAnnotationDraft()
+  private movingAnnotationId: string = ''
+  private movingAnnotationOriginal: AnnotationDTO | undefined = undefined
   private pendingWatermarkFile: DocumentFileInput = new DocumentFileInput('', '')
   private pendingExtractPdfFile: DocumentFileInput = new DocumentFileInput('', '')
 
@@ -523,6 +525,99 @@ struct EditorPage {
   handleSelectAnnotation(annotation: AnnotationDTO): void {
     this.selectedAnnotationId = annotation.id || ''
     console.info('[EditorPage] 选中批注:', annotation.id)
+  }
+
+  handleAnnotationMove(annotationId: string, pageIndex: number,
+    deltaX: number, deltaY: number, finished: boolean): void {
+    if (this.movingAnnotationId !== annotationId || this.movingAnnotationOriginal === undefined) {
+      const current: AnnotationDTO | undefined =
+        this.annotations.find((item: AnnotationDTO) => item.id === annotationId)
+      if (current === undefined) {
+        return
+      }
+      this.movingAnnotationId = annotationId
+      this.movingAnnotationOriginal =
+        JSON.parse(JSON.stringify(current)) as AnnotationDTO
+    }
+    const original: AnnotationDTO = this.movingAnnotationOriginal
+    const moved: AnnotationDTO =
+      this.translateAnnotation(original, pageIndex, deltaX, deltaY)
+    this.annotations = this.annotations.map((item: AnnotationDTO) =>
+      item.id === annotationId ? moved : item)
+    this.selectedAnnotationId = annotationId
+    if (!finished) {
+      return
+    }
+    this.movingAnnotationId = ''
+    this.movingAnnotationOriginal = undefined
+    if (Math.abs(moved.x - original.x) < 0.01 &&
+      Math.abs(moved.y - original.y) < 0.01) {
+      return
+    }
+    this.persistMovedAnnotation(original, moved)
+  }
+
+  private translateAnnotation(annotation: AnnotationDTO, pageIndex: number,
+    deltaX: number, deltaY: number): AnnotationDTO {
+    const moved: AnnotationDTO =
+      JSON.parse(JSON.stringify(annotation)) as AnnotationDTO
+    const page: PageDTO | undefined = this.state.pages[pageIndex]
+    const pageWidth: number = page === undefined ? 210 : page.width
+    const pageHeight: number = page === undefined ? 297 : page.height
+    const maxX: number = Math.max(0, pageWidth - Math.abs(annotation.width))
+    const maxY: number = Math.max(0, pageHeight - Math.abs(annotation.height))
+    moved.x = Math.max(0, Math.min(maxX, annotation.x + deltaX))
+    moved.y = Math.max(0, Math.min(maxY, annotation.y + deltaY))
+    const appliedDeltaX: number = moved.x - annotation.x
+    const appliedDeltaY: number = moved.y - annotation.y
+    moved.pathPoints = this.translateAnnotationPath(
+      annotation.pathPoints, appliedDeltaX, appliedDeltaY)
+    return moved
+  }
+
+  private translateAnnotationPath(pathPoints: string | undefined,
+    deltaX: number, deltaY: number): string | undefined {
+    // 服务端可能为没有路径数据的批注返回 null；运行时先判断实际类型，
+    // 避免矩形、图章等批注拖动时读取 null.length 导致应用崩溃。
+    if (typeof pathPoints !== 'string' || pathPoints.length === 0) {
+      return undefined
+    }
+    try {
+      const points: number[][] = JSON.parse(pathPoints) as number[][]
+      const translated: number[][] = []
+      points.forEach((point: number[]) => {
+        if (point.length >= 2) {
+          translated.push([point[0] + deltaX, point[1] + deltaY])
+        }
+      })
+      return JSON.stringify(translated)
+    } catch (error) {
+      return pathPoints
+    }
+  }
+
+  private async persistMovedAnnotation(original: AnnotationDTO,
+    moved: AnnotationDTO): Promise<void> {
+    if (moved.id === undefined || moved.id.startsWith('local-annotation-') ||
+      this.annotationManager === undefined) {
+      this.annotations = this.annotations.map((item: AnnotationDTO) =>
+        item.id === moved.id ? original : item)
+      promptAction.showToast({ message: '批注正在保存，请稍后再移动' })
+      return
+    }
+    try {
+      const updated: AnnotationDTO =
+        await this.annotationManager.updateAnnotation(moved.id, moved)
+      this.annotations = this.annotations.map((item: AnnotationDTO) =>
+        item.id === updated.id ? updated : item)
+      promptAction.showToast({ message: '批注位置已更新' })
+    } catch (error) {
+      this.annotations = this.annotations.map((item: AnnotationDTO) =>
+        item.id === moved.id ? original : item)
+      const message: string = error instanceof Error ? error.message : String(error)
+      promptAction.showToast({ message: '移动批注失败: ' + message })
+      console.error('[EditorPage] 移动批注失败: ' + message)
+    }
   }
 
   handleToggleHidden(annotation: AnnotationDTO, hidden: boolean): void {
@@ -1143,6 +1238,10 @@ struct EditorPage {
               endX: number, endY: number, points: AnnotationPoint[]) => {
               this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
             },
+            onAnnotationMove: (annotationId: string, pageIndex: number,
+              deltaX: number, deltaY: number) => {
+              this.handleAnnotationMove(annotationId, pageIndex, deltaX, deltaY, true)
+            },
             onVisiblePageChanged: (pageIndex: number) => {
               if (pageIndex >= 0 && pageIndex < this.pageCount &&
                 pageIndex !== this.currentPageIndex) {
@@ -1168,6 +1267,11 @@ struct EditorPage {
                     onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                       endX: number, endY: number, points: AnnotationPoint[]) => {
                       this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+                    },
+                    onAnnotationMove: (annotationId: string, pageIndex: number,
+                      deltaX: number, deltaY: number, finished: boolean) => {
+                      this.handleAnnotationMove(
+                        annotationId, pageIndex, deltaX, deltaY, finished)
                     }
                   })
                     .width('100%')
@@ -1199,6 +1303,10 @@ struct EditorPage {
               onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                 endX: number, endY: number, points: AnnotationPoint[]) => {
                 this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+              },
+              onAnnotationMove: (annotationId: string, pageIndex: number,
+                deltaX: number, deltaY: number, finished: boolean) => {
+                this.handleAnnotationMove(annotationId, pageIndex, deltaX, deltaY, finished)
               }
             })
               .width('100%')

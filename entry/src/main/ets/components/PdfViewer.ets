@@ -6,12 +6,17 @@ class PdfAnnotationBridge {
   private callback: (pageIndex: number, startX: number, startY: number,
     endX: number, endY: number, points: AnnotationPoint[]) => void
   private pageChangedCallback: (pageIndex: number) => void
+  private moveCallback: (annotationId: string, pageIndex: number,
+    deltaX: number, deltaY: number) => void
 
   constructor(callback: (pageIndex: number, startX: number, startY: number,
     endX: number, endY: number, points: AnnotationPoint[]) => void,
-    pageChangedCallback: (pageIndex: number) => void) {
+    pageChangedCallback: (pageIndex: number) => void,
+    moveCallback: (annotationId: string, pageIndex: number,
+      deltaX: number, deltaY: number) => void) {
     this.callback = callback
     this.pageChangedCallback = pageChangedCallback
+    this.moveCallback = moveCallback
   }
 
   onGesture(pageIndex: number, startX: number, startY: number,
@@ -27,6 +32,11 @@ class PdfAnnotationBridge {
 
   onPageChanged(pageIndex: number): void {
     this.pageChangedCallback(pageIndex)
+  }
+
+  onAnnotationMove(annotationId: string, pageIndex: number,
+    deltaX: number, deltaY: number): void {
+    this.moveCallback(annotationId, pageIndex, deltaX, deltaY)
   }
 }
 
@@ -61,6 +71,9 @@ export struct PdfViewer {
       _endX: number, _endY: number, _points: AnnotationPoint[]) => {}
   onVisiblePageChanged: (pageIndex: number) => void =
     (_pageIndex: number) => {}
+  onAnnotationMove: (annotationId: string, pageIndex: number,
+    deltaX: number, deltaY: number) => void =
+    (_annotationId: string, _pageIndex: number, _deltaX: number, _deltaY: number) => {}
 
   private controller: webview.WebviewController = new webview.WebviewController()
   private bridge: PdfAnnotationBridge = new PdfAnnotationBridge(
@@ -70,6 +83,9 @@ export struct PdfViewer {
     },
     (pageIndex: number) => {
       this.onVisiblePageChanged(pageIndex)
+    },
+    (annotationId: string, pageIndex: number, deltaX: number, deltaY: number) => {
+      this.onAnnotationMove(annotationId, pageIndex, deltaX, deltaY)
     })
   private ready: boolean = false
 
@@ -131,7 +147,8 @@ export struct PdfViewer {
       .domStorageAccess(true)
       .onControllerAttached(() => {
         this.controller.registerJavaScriptProxy(
-          this.bridge, 'pdfAnnotationBridge', ['onGesture', 'onPageChanged'])
+          this.bridge, 'pdfAnnotationBridge',
+          ['onGesture', 'onPageChanged', 'onAnnotationMove'])
       })
       .onPageEnd(() => {
         this.ready = true

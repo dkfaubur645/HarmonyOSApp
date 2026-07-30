@@ -15,6 +15,8 @@ export struct PageCanvas {
   @Prop annotationEnabled: boolean = false
   onAnnotationGesture?: (pageIndex: number, startX: number, startY: number,
     endX: number, endY: number, points: AnnotationPoint[]) => void
+  onAnnotationMove?: (annotationId: string, pageIndex: number,
+    deltaX: number, deltaY: number, finished: boolean) => void
 
   @State canvasWidth: number = 0
   @State canvasHeight: number = 0
@@ -25,6 +27,11 @@ export struct PageCanvas {
   private touchStartX: number = 0
   private touchStartY: number = 0
   private touchPath: AnnotationPoint[] = []
+  private movingAnnotationId: string = ''
+  private movingStartX: number = 0
+  private movingStartY: number = 0
+  private movingDeltaX: number = 0
+  private movingDeltaY: number = 0
   private lastLoggedSize: string = ''
   private renderVersion: number = 0
 
@@ -120,13 +127,18 @@ export struct PageCanvas {
   }
 
   private handleAnnotationTouch(event: TouchEvent): void {
-    if (!this.annotationEnabled || event.touches.length === 0) {
+    if (event.touches.length === 0) {
+      return
+    }
+
+    const x: number = event.touches[0].x
+    const y: number = event.touches[0].y
+    if (!this.annotationEnabled) {
+      this.handleAnnotationMoveTouch(event, x, y)
       return
     }
 
     event.stopPropagation()
-    const x: number = event.touches[0].x
-    const y: number = event.touches[0].y
     if (event.type === TouchType.Down) {
       this.touchStartX = x
       this.touchStartY = y
@@ -147,6 +159,66 @@ export struct PageCanvas {
     this.touchPath.push(end)
     this.onAnnotationGesture(this.pageIndex, start.x, start.y, end.x, end.y, this.touchPath.slice())
     this.touchPath = []
+  }
+
+  private handleAnnotationMoveTouch(event: TouchEvent, x: number, y: number): void {
+    const point: AnnotationPoint = this.canvasPointToPage(x, y)
+    if (event.type === TouchType.Down) {
+      const matched: AnnotationDTO | undefined = this.hitTestAnnotation(point)
+      if (matched === undefined || matched.id === undefined) {
+        return
+      }
+      event.stopPropagation()
+      this.movingAnnotationId = matched.id
+      this.movingStartX = point.x
+      this.movingStartY = point.y
+      this.movingDeltaX = 0
+      this.movingDeltaY = 0
+      if (this.onAnnotationMove !== undefined) {
+        this.onAnnotationMove(matched.id, this.pageIndex, 0, 0, false)
+      }
+      return
+    }
+    if (this.movingAnnotationId.length === 0) {
+      return
+    }
+    event.stopPropagation()
+    this.movingDeltaX = point.x - this.movingStartX
+    this.movingDeltaY = point.y - this.movingStartY
+    if (event.type === TouchType.Move) {
+      if (this.onAnnotationMove !== undefined) {
+        this.onAnnotationMove(
+          this.movingAnnotationId, this.pageIndex,
+          this.movingDeltaX, this.movingDeltaY, false)
+      }
+      return
+    }
+    if (event.type === TouchType.Up) {
+      if (this.onAnnotationMove !== undefined) {
+        this.onAnnotationMove(
+          this.movingAnnotationId, this.pageIndex,
+          this.movingDeltaX, this.movingDeltaY, true)
+      }
+      this.movingAnnotationId = ''
+    }
+  }
+
+  private hitTestAnnotation(point: AnnotationPoint): AnnotationDTO | undefined {
+    const tolerance: number = 3
+    for (let index: number = this.annotations.length - 1; index >= 0; index--) {
+      const annotation: AnnotationDTO = this.annotations[index]
+      if (annotation.pageIndex !== this.pageIndex || annotation.hidden === true) {
+        continue
+      }
+      const left: number = annotation.x - tolerance
+      const top: number = annotation.y - tolerance
+      const right: number = annotation.x + Math.abs(annotation.width) + tolerance
+      const bottom: number = annotation.y + Math.abs(annotation.height) + tolerance
+      if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) {
+        return annotation
+      }
+    }
+    return undefined
   }
 
   private canvasPointToPage(x: number, y: number): AnnotationPoint {

@@ -41,6 +41,11 @@
       touch-action: none;
       cursor: crosshair;
     }
+    .annotation-layer.move-enabled {
+      pointer-events: auto;
+      touch-action: pan-y pinch-zoom;
+      cursor: grab;
+    }
     #status {
       position: fixed;
       inset: 0;
@@ -72,6 +77,7 @@
     let viewMode = 'continuous';
     let renderVersion = 0;
     let annotations = [];
+    let movePreview = null;
     let annotationTool = {
       type: '',
       color: '#FFE58F',
@@ -147,7 +153,8 @@
       canvas.style.width = viewport.width + 'px';
       canvas.style.height = viewport.height + 'px';
       const annotationCanvas = document.createElement('canvas');
-      annotationCanvas.className = annotationTool.type ? 'annotation-layer enabled' : 'annotation-layer';
+      annotationCanvas.className = annotationTool.type ?
+        'annotation-layer enabled' : 'annotation-layer move-enabled';
       annotationCanvas.width = canvas.width;
       annotationCanvas.height = canvas.height;
       annotationCanvas.style.width = viewport.width + 'px';
@@ -215,7 +222,43 @@
       const scaleX = display.width / pageWidthMm;
       const scaleY = display.height / pageHeightMm;
       annotations.filter(item => Number(item.pageIndex) === pageIndex && !item.hidden)
-        .forEach(item => drawAnnotation(context, item, scaleX, scaleY));
+        .forEach(item => {
+          const drawable = movePreview && movePreview.annotationId === item.id ?
+            translateAnnotation(item, movePreview.deltaX, movePreview.deltaY) : item;
+          drawAnnotation(context, drawable, scaleX, scaleY);
+        });
+    }
+
+    function translateAnnotation(item, deltaX, deltaY) {
+      const moved = {
+        ...item,
+        x: Number(item.x || 0) + deltaX,
+        y: Number(item.y || 0) + deltaY
+      };
+      const points = parsePoints(item.pathPoints);
+      if (points.length > 0) {
+        moved.pathPoints = points.map(point => [
+          Number(point.x ?? point[0]) + deltaX,
+          Number(point.y ?? point[1]) + deltaY
+        ]);
+      }
+      return moved;
+    }
+
+    function hitTestAnnotation(pageIndex, point) {
+      const tolerance = 3;
+      for (let index = annotations.length - 1; index >= 0; index--) {
+        const item = annotations[index];
+        if (!item.id || Number(item.pageIndex) !== pageIndex || item.hidden) continue;
+        const left = Number(item.x || 0) - tolerance;
+        const top = Number(item.y || 0) - tolerance;
+        const right = Number(item.x || 0) + Math.abs(Number(item.width || 0)) + tolerance;
+        const bottom = Number(item.y || 0) + Math.abs(Number(item.height || 0)) + tolerance;
+        if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) {
+          return item;
+        }
+      }
+      return null;
     }
 
     function drawAnnotation(context, item, scaleX, scaleY) {
@@ -390,6 +433,7 @@
     function installAnnotationGesture(canvas, container, pageIndex) {
       let start = null;
       let points = [];
+      let moving = null;
       const toMillimetres = event => {
         const rect = canvas.getBoundingClientRect();
         const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
@@ -400,19 +444,59 @@
         };
       };
       canvas.addEventListener('pointerdown', event => {
-        if (!annotationTool.type) return;
+        if (!annotationTool.type) {
+          const point = toMillimetres(event);
+          const matched = hitTestAnnotation(pageIndex, point);
+          if (!matched) return;
+          event.preventDefault();
+          canvas.setPointerCapture(event.pointerId);
+          moving = {
+            annotationId: matched.id,
+            start: point,
+            deltaX: 0,
+            deltaY: 0
+          };
+          return;
+        }
         event.preventDefault();
         canvas.setPointerCapture(event.pointerId);
         start = toMillimetres(event);
         points = [start];
       });
       canvas.addEventListener('pointermove', event => {
+        if (moving) {
+          event.preventDefault();
+          const point = toMillimetres(event);
+          moving.deltaX = point.x - moving.start.x;
+          moving.deltaY = point.y - moving.start.y;
+          movePreview = moving;
+          drawPageAnnotations(canvas, container, pageIndex);
+          return;
+        }
         if (!start) return;
         event.preventDefault();
         points.push(toMillimetres(event));
         drawGesturePreview(canvas, container, pageIndex, start, toMillimetres(event), points);
       });
       canvas.addEventListener('pointerup', event => {
+        if (moving) {
+          event.preventDefault();
+          const point = toMillimetres(event);
+          moving.deltaX = point.x - moving.start.x;
+          moving.deltaY = point.y - moving.start.y;
+          annotations = annotations.map(item =>
+            item.id === moving.annotationId ?
+              translateAnnotation(item, moving.deltaX, moving.deltaY) : item);
+          movePreview = null;
+          drawPageAnnotations(canvas, container, pageIndex);
+          if (window.pdfAnnotationBridge &&
+            typeof window.pdfAnnotationBridge.onAnnotationMove === 'function') {
+            window.pdfAnnotationBridge.onAnnotationMove(
+              moving.annotationId, pageIndex, moving.deltaX, moving.deltaY);
+          }
+          moving = null;
+          return;
+        }
         if (!start) return;
         event.preventDefault();
         const end = toMillimetres(event);
@@ -428,6 +512,8 @@
       canvas.addEventListener('pointercancel', () => {
         start = null;
         points = [];
+        moving = null;
+        movePreview = null;
         drawPageAnnotations(canvas, container, pageIndex);
       });
     }
@@ -460,7 +546,8 @@
       document.querySelectorAll('.page-container').forEach(container => {
         const canvas = container.querySelector('.annotation-layer');
         if (!canvas) return;
-        canvas.className = annotationTool.type ? 'annotation-layer enabled' : 'annotation-layer';
+        canvas.className = annotationTool.type ?
+          'annotation-layer enabled' : 'annotation-layer move-enabled';
         drawPageAnnotations(canvas, container, Number(container.dataset.pageIndex));
       });
     }
