@@ -336,7 +336,8 @@ struct EditorPage {
   handleStampSelected(stamp: StampTemplate): void {
     this.selectedStampId = stamp.id
     this.annotationToolConfig = new AnnotationToolConfig(
-      AnnotationType.STAMP, stamp.color, this.annotationToolConfig.lineWidth, 1)
+      AnnotationType.STAMP, stamp.color, this.annotationToolConfig.lineWidth,
+      this.annotationToolConfig.opacity)
     this.selectedAnnotationType = AnnotationType.STAMP
     this.isAnnotationToolbarOpen = true
     this.isStampPickerOpen = false
@@ -379,7 +380,7 @@ struct EditorPage {
     const options: AnnotationDraftOptions = this.currentAnnotationOptions()
     options.color = stamp.color
     options.strokeColor = stamp.color
-    options.opacity = 1
+    options.opacity = this.annotationToolConfig.opacity
     options.stampBase64 = stamp.imageBase64
     this.createAnnotationWithOptions(
       AnnotationType.STAMP, pageIndex, x, y, width, height, options)
