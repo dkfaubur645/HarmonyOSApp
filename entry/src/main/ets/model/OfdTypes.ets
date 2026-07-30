@@ -487,11 +487,27 @@ export interface ToPdfRequest {
 // ============================================================
 
 /**
- * 拆分后的单个文件
+ * OFD 拆分后的单个文件
  */
 export interface SplitFile {
   /** 文件名 */
   name: string
   /** 文件数据 */
   data: ArrayBuffer
+}
+
+/**
+ * 全文搜索结果项
+ */
+export interface SearchResult {
+  /** 匹配项所在页索引 */
+  pageIndex: number
+  /** 匹配项所属元素 ID */
+  elementId: string
+  /** 匹配的完整文本 */
+  text: string
+  /** 匹配起始位置（字符索引） */
+  matchStart: number
+  /** 匹配结束位置（字符索引） */
+  matchEnd: number
 }
