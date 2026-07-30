@@ -12,7 +12,7 @@ export struct Toolbar {
   onSave?: () => void
   onExport?: () => void
   onToggleOutline?: () => void
-  onToggleThumbnail?: () => void
+  onTogglePagePanel?: () => void
   onSearch?: () => void
 
   onZoomIn?: () => void
@@ -80,12 +80,12 @@ export struct Toolbar {
       .onClick(() => { if (this.onToggleOutline) this.onToggleOutline() })
 
       Button() {
-        Image($r('app.media.ic_thumbnail'))
+        Image($r('app.media.ic_page'))
           .width(24)
           .height(24)
       }
       .backgroundColor(Color.Transparent)
-      .onClick(() => { if (this.onToggleThumbnail) this.onToggleThumbnail() })
+      .onClick(() => { if (this.onTogglePagePanel) this.onTogglePagePanel() })
 
       Button() {
         Image($r('app.media.ic_search'))
