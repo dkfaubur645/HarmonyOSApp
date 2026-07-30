@@ -261,15 +261,28 @@
           Math.abs(width / 2), Math.abs(height / 2), 0, 0, Math.PI * 2);
         context.stroke();
       } else if (type === 'ARROW') {
-        drawLine(context, x, y, x + width, y + height);
-        const angle = Math.atan2(height, width);
+        const arrowPoints = parsePoints(item.pathPoints);
+        let startX = x;
+        let startY = y;
+        let endX = x + width;
+        let endY = y + height;
+        if (arrowPoints.length >= 2) {
+          const first = arrowPoints[0];
+          const last = arrowPoints[arrowPoints.length - 1];
+          startX = Number(first.x ?? first[0]) * scaleX;
+          startY = Number(first.y ?? first[1]) * scaleY;
+          endX = Number(last.x ?? last[0]) * scaleX;
+          endY = Number(last.y ?? last[1]) * scaleY;
+        }
+        drawLine(context, startX, startY, endX, endY);
+        const angle = Math.atan2(endY - startY, endX - startX);
         const size = Math.max(8, lineWidth * 4);
-        drawLine(context, x + width, y + height,
-          x + width - size * Math.cos(angle - Math.PI / 6),
-          y + height - size * Math.sin(angle - Math.PI / 6));
-        drawLine(context, x + width, y + height,
-          x + width - size * Math.cos(angle + Math.PI / 6),
-          y + height - size * Math.sin(angle + Math.PI / 6));
+        drawLine(context, endX, endY,
+          endX - size * Math.cos(angle - Math.PI / 6),
+          endY - size * Math.sin(angle - Math.PI / 6));
+        drawLine(context, endX, endY,
+          endX - size * Math.cos(angle + Math.PI / 6),
+          endY - size * Math.sin(angle + Math.PI / 6));
       } else if (type === 'FREEHAND') {
         const points = parsePoints(item.pathPoints);
         context.beginPath();
@@ -437,7 +450,8 @@
         strokeColor: annotationTool.color,
         lineWidth: annotationTool.lineWidth,
         opacity: annotationTool.opacity,
-        pathPoints: annotationTool.type === 'FREEHAND' ? points : undefined
+        pathPoints: annotationTool.type === 'FREEHAND' || annotationTool.type === 'ARROW' ?
+          points : undefined
       };
       drawAnnotation(prepareAnnotationContext(canvas, container, false), preview, scaleX, scaleY);
     }

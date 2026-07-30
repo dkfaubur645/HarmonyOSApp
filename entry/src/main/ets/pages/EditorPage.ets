@@ -404,6 +404,8 @@ struct EditorPage {
     const options: AnnotationDraftOptions = this.currentAnnotationOptions()
     if (this.annotationToolConfig.type === AnnotationType.FREEHAND) {
       options.points = points
+    } else if (this.annotationToolConfig.type === AnnotationType.ARROW && points.length >= 2) {
+      options.points = [points[0], points[points.length - 1]]
     }
     this.createAnnotationWithOptions(
       this.annotationToolConfig.type, pageIndex, x, y, width, height, options)

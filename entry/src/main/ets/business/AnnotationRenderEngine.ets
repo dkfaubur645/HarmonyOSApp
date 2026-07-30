@@ -76,7 +76,7 @@ export class AnnotationRenderEngine {
         bounds.type = 'FILL_RECT'
         return [bounds, this.createTextCommand(annotation.content || '便签', bounds)]
       case AnnotationType.ARROW:
-        return this.createArrow(bounds)
+        return this.createArrow(annotation, bounds, converter)
       case AnnotationType.CIRCLE:
         bounds.type = 'ELLIPSE'
         return [bounds]
@@ -152,17 +152,32 @@ export class AnnotationRenderEngine {
     return command
   }
 
-  private createArrow(bounds: AnnotationRenderCommand): AnnotationRenderCommand[] {
+  private createArrow(annotation: AnnotationDTO, bounds: AnnotationRenderCommand,
+    converter: AnnotationCoordinateConverter): AnnotationRenderCommand[] {
+    const pathPoints: AnnotationRenderPoint[] =
+      this.parsePathPoints(annotation.pathPoints, converter)
+    let start: AnnotationRenderPoint =
+      new AnnotationRenderPoint(bounds.x, bounds.y)
+    let end: AnnotationRenderPoint =
+      new AnnotationRenderPoint(bounds.x + bounds.width, bounds.y + bounds.height)
+    if (pathPoints.length >= 2) {
+      start = pathPoints[0]
+      end = pathPoints[pathPoints.length - 1]
+    }
     const line: AnnotationRenderCommand = new AnnotationRenderCommand('LINE')
-    line.points = [new AnnotationRenderPoint(bounds.x, bounds.y + bounds.height),
-      new AnnotationRenderPoint(bounds.x + bounds.width, bounds.y)]
+    line.points = [start, end]
     this.copyStyle(bounds, line)
     const size: number = Math.max(7, bounds.lineWidth * 4)
+    const angle: number = Math.atan2(end.y - start.y, end.x - start.x)
     const head: AnnotationRenderCommand = new AnnotationRenderCommand('POLYGON')
     head.points = [
-      new AnnotationRenderPoint(bounds.x + bounds.width, bounds.y),
-      new AnnotationRenderPoint(bounds.x + bounds.width - size, bounds.y + size / 3),
-      new AnnotationRenderPoint(bounds.x + bounds.width - size / 3, bounds.y + size)
+      end,
+      new AnnotationRenderPoint(
+        end.x - size * Math.cos(angle - Math.PI / 6),
+        end.y - size * Math.sin(angle - Math.PI / 6)),
+      new AnnotationRenderPoint(
+        end.x - size * Math.cos(angle + Math.PI / 6),
+        end.y - size * Math.sin(angle + Math.PI / 6))
     ]
     this.copyStyle(bounds, head)
     return [line, head]
