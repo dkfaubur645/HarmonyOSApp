@@ -126,6 +126,9 @@ struct EditorPage {
   @State zoom: number = 1.0
   @State canvasWidth: number = 360
   @State isEditing: boolean = false
+  @State editHorizontalPosition: number = 0
+  @State selectedElementId: string = ''
+  @State elementDataVersion: number = 0
   @State viewMode: 'single' | 'continuous' = 'continuous'
   @State selectedAnnotationType: string = ''
   @State annotations: AnnotationDTO[] = []
@@ -152,6 +155,8 @@ struct EditorPage {
   @State searchKeyword: string = ''
   @State searchResults: SearchResult[] = []
   @State currentSearchIndex: number = 0
+  @State searchHighlightElementId: string = ''
+  @State searchHighlightPageIndex: number = -1
   @State pages: PageDTO[] = []
   @State outlines: OutlineItem[] = []
   @State annotationToolConfig: AnnotationToolConfig = new AnnotationToolConfig()
@@ -291,11 +296,15 @@ struct EditorPage {
 
   handleZoomOut(): void {
     this.zoom = Math.max(0.5, this.zoom - 0.25)
+    if (this.zoom <= 1.0) {
+      this.editHorizontalPosition = 0
+    }
     console.info('[EditorPage] 缩放: ' + (this.zoom * 100).toFixed(0) + '%')
   }
 
   handleResetZoom(): void {
     this.zoom = 1.0
+    this.editHorizontalPosition = 0
     console.info('[EditorPage] 重置缩放')
   }
 
@@ -307,12 +316,17 @@ struct EditorPage {
 
     if (!this.isEditing) {
       this.isEditing = true
+      this.editHorizontalPosition = 0
+      this.selectedElementId = ''
       this.isHighFidelityPreview = false
       promptAction.showToast({ message: '已进入正文结构编辑模式' })
       return
     }
 
     this.isEditing = false
+    this.editHorizontalPosition = 0
+    this.selectedElementId = ''
+    this.state.setSelectedElement(undefined)
     try {
       await this.documentManager.prepareHighFidelityPreview()
       this.isHighFidelityPreview = true
@@ -1194,6 +1208,8 @@ struct EditorPage {
     this.searchKeyword = ''
     this.searchResults = []
     this.currentSearchIndex = 0
+    this.searchHighlightElementId = ''
+    this.searchHighlightPageIndex = -1
   }
 
   handleSearchKeywordChange(keyword: string): void {
@@ -1202,6 +1218,8 @@ struct EditorPage {
     if (normalized.length === 0) {
       this.searchResults = []
       this.currentSearchIndex = 0
+      this.searchHighlightElementId = ''
+      this.searchHighlightPageIndex = -1
       return
     }
     const results: SearchResult[] = []
@@ -1209,8 +1227,9 @@ struct EditorPage {
       const elements: ElementDTO[] = this.pages[pageIndex].elements || []
       for (const element of elements) {
         const text: string = this.getElementSearchText(element)
-        const matchStart: number = text.toLowerCase().indexOf(normalized)
-        if (matchStart >= 0) {
+        const lowerText: string = text.toLowerCase()
+        let matchStart: number = lowerText.indexOf(normalized)
+        while (matchStart >= 0) {
           results.push({
             pageIndex: pageIndex,
             elementId: element.id,
@@ -1218,13 +1237,17 @@ struct EditorPage {
             matchStart: matchStart,
             matchEnd: matchStart + normalized.length
           })
+          matchStart = lowerText.indexOf(normalized, matchStart + normalized.length)
         }
       }
     }
     this.searchResults = results
     this.currentSearchIndex = 0
     if (results.length > 0) {
-      this.goToPage(results[0].pageIndex)
+      this.selectSearchResult(0)
+    } else {
+      this.searchHighlightElementId = ''
+      this.searchHighlightPageIndex = -1
     }
   }
 
@@ -1238,7 +1261,7 @@ struct EditorPage {
     }
     this.currentSearchIndex =
       (this.currentSearchIndex - 1 + this.searchResults.length) % this.searchResults.length
-    this.goToPage(this.searchResults[this.currentSearchIndex].pageIndex)
+    this.selectSearchResult(this.currentSearchIndex)
   }
 
   private goToNextSearchResult(): void {
@@ -1246,7 +1269,18 @@ struct EditorPage {
       return
     }
     this.currentSearchIndex = (this.currentSearchIndex + 1) % this.searchResults.length
-    this.goToPage(this.searchResults[this.currentSearchIndex].pageIndex)
+    this.selectSearchResult(this.currentSearchIndex)
+  }
+
+  private selectSearchResult(index: number): void {
+    if (index < 0 || index >= this.searchResults.length) {
+      return
+    }
+    const result: SearchResult = this.searchResults[index]
+    this.currentSearchIndex = index
+    this.searchHighlightElementId = result.elementId
+    this.searchHighlightPageIndex = result.pageIndex
+    this.goToPage(result.pageIndex)
   }
 
   private handleOpenPagePanel(): void {
@@ -1266,6 +1300,30 @@ struct EditorPage {
 
   private handleEditToolSelect(tool: EditToolItem): void {
     promptAction.showToast({ message: tool.label + '工具已选择' })
+  }
+
+  private handleElementSelect(elementId: string): void {
+    this.selectedElementId = elementId
+    this.state.setSelectedElement(elementId.length > 0 ? elementId : undefined)
+  }
+
+  private handleElementMove(elementId: string, x: number, y: number,
+    finished: boolean): void {
+    const page: PageDTO | undefined = this.state.getCurrentPage()
+    if (page === undefined) {
+      return
+    }
+    const maxX: number = Math.max(0, page.width)
+    const maxY: number = Math.max(0, page.height)
+    const boundedX: number = Math.max(0, Math.min(maxX, x))
+    const boundedY: number = Math.max(0, Math.min(maxY, y))
+    this.state.updateElement(elementId, { x: boundedX, y: boundedY })
+    this.pages = [...this.state.pages]
+    this.elementDataVersion += 1
+    if (finished) {
+      console.info('[EditorPage] 正文元素移动完成: ' + elementId +
+        ' -> (' + boundedX.toFixed(2) + ', ' + boundedY.toFixed(2) + ')')
+    }
   }
 
   handlePageJump(): void {
@@ -1364,6 +1422,12 @@ struct EditorPage {
                     pageIndex: index,
                     annotations: this.annotations.filter(a => a.pageIndex === index),
                     selectedAnnotationId: this.selectedAnnotationId,
+                    horizontalPanRatio: this.isEditing ? this.editHorizontalPosition : 0,
+                    isEditing: this.isEditing,
+                    selectedElementId: this.selectedElementId,
+                    elementDataVersion: this.elementDataVersion,
+                    searchHighlightElementId:
+                      this.searchHighlightPageIndex === index ? this.searchHighlightElementId : '',
                     annotationEnabled: this.selectedAnnotationType !== '',
                     onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                       endX: number, endY: number, points: AnnotationPoint[]) => {
@@ -1373,6 +1437,17 @@ struct EditorPage {
                       deltaX: number, deltaY: number, finished: boolean) => {
                       this.handleAnnotationMove(
                         annotationId, pageIndex, deltaX, deltaY, finished)
+                    },
+                    onElementSelect: (elementId: string) => {
+                      if (index === this.currentPageIndex) {
+                        this.handleElementSelect(elementId)
+                      }
+                    },
+                    onElementMove: (elementId: string, x: number, y: number,
+                      finished: boolean) => {
+                      if (index === this.currentPageIndex) {
+                        this.handleElementMove(elementId, x, y, finished)
+                      }
                     }
                   })
                     .width('100%')
@@ -1400,6 +1475,13 @@ struct EditorPage {
               pageIndex: this.currentPageIndex,
               annotations: this.annotations.filter(a => a.pageIndex === this.currentPageIndex),
               selectedAnnotationId: this.selectedAnnotationId,
+              horizontalPanRatio: this.isEditing ? this.editHorizontalPosition : 0,
+              isEditing: this.isEditing,
+              selectedElementId: this.selectedElementId,
+              elementDataVersion: this.elementDataVersion,
+              searchHighlightElementId:
+                this.searchHighlightPageIndex === this.currentPageIndex ?
+                  this.searchHighlightElementId : '',
               annotationEnabled: this.selectedAnnotationType !== '',
               onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                 endX: number, endY: number, points: AnnotationPoint[]) => {
@@ -1408,6 +1490,13 @@ struct EditorPage {
               onAnnotationMove: (annotationId: string, pageIndex: number,
                 deltaX: number, deltaY: number, finished: boolean) => {
                 this.handleAnnotationMove(annotationId, pageIndex, deltaX, deltaY, finished)
+              },
+              onElementSelect: (elementId: string) => {
+                this.handleElementSelect(elementId)
+              },
+              onElementMove: (elementId: string, x: number, y: number,
+                finished: boolean) => {
+                this.handleElementMove(elementId, x, y, finished)
               }
             })
               .width('100%')
@@ -1431,6 +1520,36 @@ struct EditorPage {
         }
 
         if (this.isEditing) {
+          if (this.zoom > 1.0) {
+            Row() {
+              Text('左')
+                .fontSize(12)
+                .fontColor('#666666')
+
+              Slider({
+                value: this.editHorizontalPosition * 100,
+                min: -100,
+                max: 100,
+                step: 1,
+                style: SliderStyle.OutSet
+              })
+                .layoutWeight(1)
+                .selectedColor('#E86F17')
+                .trackColor('#E5E6EB')
+                .onChange((value: number) => {
+                  this.editHorizontalPosition = value / 100
+                })
+
+              Text('右')
+                .fontSize(12)
+                .fontColor('#666666')
+            }
+              .width('100%')
+              .height(38)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor('#FFFFFF')
+          }
+
           EditToolbar({
             onToolSelect: (tool: EditToolItem) => {
               this.handleEditToolSelect(tool)
