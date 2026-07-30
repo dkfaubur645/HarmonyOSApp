@@ -147,6 +147,8 @@ struct EditorPage {
   @State isDocumentActionPanelOpen: boolean = false
   @State isWatermarkInputOpen: boolean = false
   @State isDocumentPageInputOpen: boolean = false
+  @State isSignaturePlacementMode: boolean = false
+  @State isSignatureSubmitting: boolean = false
   @State documentPageInputMode: string = ''
   @State isHighFidelityPreview: boolean = false
   @State isOutlinePanelOpen: boolean = false
@@ -170,6 +172,8 @@ struct EditorPage {
   private movingAnnotationOriginal: AnnotationDTO | undefined = undefined
   private pendingWatermarkFile: DocumentFileInput = new DocumentFileInput('', '')
   private pendingExtractPdfFile: DocumentFileInput = new DocumentFileInput('', '')
+  private pendingSignDocument: DocumentFileInput = new DocumentFileInput('', '')
+  private pendingSignSeal: DocumentFileInput = new DocumentFileInput('', '')
 
   // List 的滚动控制器
   private listScroller: Scroller = new Scroller()
@@ -1145,20 +1149,100 @@ struct EditorPage {
   }
 
   private async signSelectedOfd(): Promise<void> {
-    const documents: DocumentFileInput[] = await this.selectDocumentFiles(1)
-    if (documents.length === 0) {
-      return
+    if (this.state.documentType !== 'OFD' || this.state.fileId.trim().length === 0) {
+      throw new Error('请先打开需要签章的 OFD 文件')
     }
+    await this.waitForAnnotationCreates()
+    await this.verifyServerAnnotationsBeforeExport()
+    const latestOfd: ArrayBuffer =
+      await this.exportManager.exportWithAnnotations(this.state.fileId)
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext
+    const documentFileName: string = this.savedOfdFileName()
+    const temporaryUri: string =
+      createTempFilePath(getBaseName(documentFileName), 'ofd', context.cacheDir)
+    await saveArrayBufferToFile(temporaryUri, latestOfd)
+    const document: DocumentFileInput =
+      new DocumentFileInput(temporaryUri, documentFileName)
     promptAction.showToast({ message: '请选择签章图片' })
     const seals: DocumentFileInput[] = await this.selectDocumentFiles(1)
     if (seals.length === 0) {
       return
     }
-    const request: SignGmRequest =
-      new SignGmRequest(documents[0].fileUri, documents[0].fileName, seals[0].fileUri)
-    request.page = this.currentPageIndex + 1
+    const sealName: string = seals[0].fileName.toLowerCase()
+    if (!sealName.endsWith('.png') && !sealName.endsWith('.jpg') &&
+      !sealName.endsWith('.jpeg')) {
+      throw new Error('签章文件必须是 PNG 或 JPG 图片')
+    }
+    this.pendingSignDocument = document
+    this.pendingSignSeal = seals[0]
+    this.selectedAnnotationType = ''
+    this.isAnnotationToolbarOpen = false
+    this.isEditing = false
+    this.closeDocumentActionPanel()
+    this.isSignaturePlacementMode = true
+    promptAction.showToast({ message: '请在目标页面拖动，确定签章位置和大小' })
+  }
+
+  private handleSignaturePlacement(pageIndex: number, startX: number, startY: number,
+    endX: number, endY: number): void {
+    if (!this.isSignaturePlacementMode || this.isSignatureSubmitting) {
+      return
+    }
+    const page: PageDTO = this.pages[pageIndex]
+    if (page === undefined) {
+      return
+    }
+    const draggedWidth: number = Math.abs(endX - startX)
+    const draggedHeight: number = Math.abs(endY - startY)
+    const isClick: boolean = draggedWidth < 1 || draggedHeight < 1
+    const requestedWidth: number = isClick ? 38 : draggedWidth
+    const requestedHeight: number = isClick ? 12 : draggedHeight
+    const rawX: number = isClick ? startX - requestedWidth / 2 : Math.min(startX, endX)
+    const rawY: number = isClick ? startY - requestedHeight / 2 : Math.min(startY, endY)
+    const x: number = Math.max(0, Math.min(rawX, Math.max(0, page.width - 1)))
+    const y: number = Math.max(0, Math.min(rawY, Math.max(0, page.height - 1)))
+    const width: number = Math.max(1, Math.min(requestedWidth, page.width - x))
+    const height: number = Math.max(1, Math.min(requestedHeight, page.height - y))
+
+    this.isSignaturePlacementMode = false
+    this.isSignatureSubmitting = true
+    this.submitPlacedSignature(pageIndex, x, y, width, height)
+      .catch((error: Error) => {
+        const message: string = error instanceof Error ? error.message : String(error)
+        promptAction.showToast({ message: '签章失败: ' + message })
+        console.error('[EditorPage] 签章失败: ' + message)
+      })
+      .finally(() => {
+        this.isSignatureSubmitting = false
+      })
+  }
+
+  private async submitPlacedSignature(pageIndex: number, x: number, y: number,
+    width: number, height: number): Promise<void> {
+    const request: SignGmRequest = new SignGmRequest(
+      this.pendingSignDocument.fileUri,
+      this.pendingSignDocument.fileName,
+      this.pendingSignSeal.fileUri)
+    request.page = pageIndex + 1
+    request.x = x
+    request.y = y
+    request.width = width
+    request.height = height
+    promptAction.showToast({
+      message: '正在为第 ' + String(request.page) + ' 页添加签章，请稍候'
+    })
+    console.info('[EditorPage] 提交签章区域，页码: ' + String(request.page) +
+      '，位置(mm): (' + x.toFixed(2) + ', ' + y.toFixed(2) +
+      ')，大小(mm): ' + width.toFixed(2) + 'x' + height.toFixed(2))
     const result: ProtectedDocumentResult = await this.exportManager.sign(request)
     await this.saveGeneratedFile(result.fileName, result.data)
+  }
+
+  private cancelSignaturePlacement(): void {
+    this.isSignaturePlacementMode = false
+    this.pendingSignDocument = new DocumentFileInput('', '')
+    this.pendingSignSeal = new DocumentFileInput('', '')
+    promptAction.showToast({ message: '已取消签章放置' })
   }
 
   private async prepareWatermark(): Promise<void> {
@@ -1382,7 +1466,8 @@ struct EditorPage {
           onAnnotationSelect: (type: string) => { this.handleAnnotationSelect(type) }
         })
 
-        if (this.state.documentType === 'PDF' || this.isHighFidelityPreview) {
+        if ((this.state.documentType === 'PDF' || this.isHighFidelityPreview) &&
+          !this.isSignaturePlacementMode) {
           PdfViewer({
             pdfBase64: this.state.pdfBase64,
             zoom: this.zoom,
@@ -1429,9 +1514,15 @@ struct EditorPage {
                     searchHighlightElementId:
                       this.searchHighlightPageIndex === index ? this.searchHighlightElementId : '',
                     annotationEnabled: this.selectedAnnotationType !== '',
+                    signaturePlacementEnabled: this.isSignaturePlacementMode,
+                    signatureImageUri: this.pendingSignSeal.fileUri,
                     onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                       endX: number, endY: number, points: AnnotationPoint[]) => {
                       this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+                    },
+                    onSignaturePlacement: (pageIndex: number, startX: number, startY: number,
+                      endX: number, endY: number) => {
+                      this.handleSignaturePlacement(pageIndex, startX, startY, endX, endY)
                     },
                     onAnnotationMove: (annotationId: string, pageIndex: number,
                       deltaX: number, deltaY: number, finished: boolean) => {
@@ -1483,9 +1574,15 @@ struct EditorPage {
                 this.searchHighlightPageIndex === this.currentPageIndex ?
                   this.searchHighlightElementId : '',
               annotationEnabled: this.selectedAnnotationType !== '',
+              signaturePlacementEnabled: this.isSignaturePlacementMode,
+              signatureImageUri: this.pendingSignSeal.fileUri,
               onAnnotationGesture: (pageIndex: number, startX: number, startY: number,
                 endX: number, endY: number, points: AnnotationPoint[]) => {
                 this.handleAnnotationGesture(pageIndex, startX, startY, endX, endY, points)
+              },
+              onSignaturePlacement: (pageIndex: number, startX: number, startY: number,
+                endX: number, endY: number) => {
+                this.handleSignaturePlacement(pageIndex, startX, startY, endX, endY)
               },
               onAnnotationMove: (annotationId: string, pageIndex: number,
                 deltaX: number, deltaY: number, finished: boolean) => {
@@ -1622,6 +1719,28 @@ struct EditorPage {
         })
           .position({ left: 0, top: 0 })
           .height('100%')
+      }
+
+      if (this.isSignaturePlacementMode) {
+        Row() {
+          Text('在页面上拖动确定签章位置和大小')
+            .layoutWeight(1)
+            .fontSize(14)
+            .fontColor('#FFFFFF')
+
+          Button('取消')
+            .height(32)
+            .fontSize(13)
+            .fontColor('#FF7A00')
+            .backgroundColor('#FFFFFF')
+            .onClick(() => { this.cancelSignaturePlacement() })
+        }
+          .width('92%')
+          .padding({ left: 14, right: 8, top: 8, bottom: 8 })
+          .backgroundColor('#E86F00')
+          .borderRadius(10)
+          .shadow({ radius: 6, color: '#33000000', offsetY: 2 })
+          .position({ x: '4%', y: 116 })
       }
 
       if (this.isPagePanelOpen) {

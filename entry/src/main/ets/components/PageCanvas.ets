@@ -18,6 +18,8 @@ export struct PageCanvas {
   @Prop @Watch('onAnnotationRenderInputChanged') selectedElementId: string = ''
   @Prop @Watch('onAnnotationRenderInputChanged') elementDataVersion: number = 0
   @Prop annotationEnabled: boolean = false
+  @Prop @Watch('onSignaturePlacementInputChanged') signaturePlacementEnabled: boolean = false
+  @Prop @Watch('onSignaturePlacementInputChanged') signatureImageUri: string = ''
   @Prop isEditing: boolean = false
   onAnnotationGesture?: (pageIndex: number, startX: number, startY: number,
     endX: number, endY: number, points: AnnotationPoint[]) => void
@@ -25,9 +27,16 @@ export struct PageCanvas {
     deltaX: number, deltaY: number, finished: boolean) => void
   onElementSelect?: (elementId: string) => void
   onElementMove?: (elementId: string, x: number, y: number, finished: boolean) => void
+  onSignaturePlacement?: (pageIndex: number, startX: number, startY: number,
+    endX: number, endY: number) => void
 
   @State canvasWidth: number = 0
   @State canvasHeight: number = 0
+  @State signaturePreviewStartX: number = 0
+  @State signaturePreviewStartY: number = 0
+  @State signaturePreviewEndX: number = 0
+  @State signaturePreviewEndY: number = 0
+  @State isSignaturePreviewVisible: boolean = false
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true)
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings)
@@ -48,6 +57,10 @@ export struct PageCanvas {
   private lastLoggedSize: string = ''
   private renderVersion: number = 0
 
+  aboutToAppear(): void {
+    this.onSignaturePlacementInputChanged()
+  }
+
   aboutToRender(): void {
     if (this.canvasWidth > 0 && this.canvasHeight > 0) {
       this.render()
@@ -60,26 +73,66 @@ export struct PageCanvas {
     }
   }
 
+  private onSignaturePlacementInputChanged(): void {
+    if (this.signaturePlacementEnabled && this.signatureImageUri.length > 0) {
+      if (!this.isSignaturePreviewVisible) {
+        const width: number = Math.min(38, Math.max(1, this.page.width))
+        const height: number = Math.min(12, Math.max(1, this.page.height))
+        this.signaturePreviewStartX = Math.max(0, (this.page.width - width) / 2)
+        this.signaturePreviewStartY = Math.max(0, (this.page.height - height) / 2)
+        this.signaturePreviewEndX = this.signaturePreviewStartX + width
+        this.signaturePreviewEndY = this.signaturePreviewStartY + height
+        this.isSignaturePreviewVisible = true
+      }
+    } else {
+      this.isSignaturePreviewVisible = false
+    }
+    if (this.canvasWidth > 0 && this.canvasHeight > 0) {
+      this.render()
+    }
+  }
+
   build() {
-    Canvas(this.context)
+    Stack() {
+      Canvas(this.context)
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#FFFFFF')
+        .borderRadius(8)
+        .onReady(() => {
+          this.render()
+        })
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          const width: number = this.areaLengthToNumber(newValue.width)
+          const height: number = this.areaLengthToNumber(newValue.height)
+          if (width > 0 && height > 0) {
+            this.canvasWidth = width
+            this.canvasHeight = height
+            this.render()
+          }
+        })
+
+      if (this.signaturePlacementEnabled && this.isSignaturePreviewVisible &&
+        this.signatureImageUri.length > 0) {
+        Image(this.signatureImageUri)
+          .width(this.signaturePreviewWidthPx())
+          .height(this.signaturePreviewHeightPx())
+          .objectFit(ImageFit.Contain)
+          .opacity(0.82)
+          .border({ width: 2, color: '#FF7A00', style: BorderStyle.Dashed })
+          .position({
+            x: this.signaturePreviewLeftPx(),
+            y: this.signaturePreviewTopPx()
+          })
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
       .width('100%')
       .height('100%')
-      .backgroundColor('#FFFFFF')
-      .borderRadius(8)
-      .onReady(() => {
-        this.render()
-      })
-      .onAreaChange((oldValue: Area, newValue: Area) => {
-        const width: number = this.areaLengthToNumber(newValue.width)
-        const height: number = this.areaLengthToNumber(newValue.height)
-        if (width > 0 && height > 0) {
-          this.canvasWidth = width
-          this.canvasHeight = height
-          this.render()
-        }
-      })
       .onTouch((event: TouchEvent) => {
-        if (this.isEditing && !this.annotationEnabled) {
+        if (this.signaturePlacementEnabled) {
+          this.handleSignaturePlacementTouch(event)
+        } else if (this.isEditing && !this.annotationEnabled) {
           this.handleElementTouch(event)
         } else {
           this.handleAnnotationTouch(event)
@@ -147,6 +200,61 @@ export struct PageCanvas {
     this.renderAnnotations()
     this.renderSearchHighlight()
     this.renderSelectedElement()
+    this.renderSignaturePreview()
+  }
+
+  private renderSignaturePreview(): void {
+    if (!this.isSignaturePreviewVisible) {
+      return
+    }
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
+    const converter: CoordinateConverter = new CoordinateConverter(
+      viewport.scale, viewport.offsetX, viewport.offsetY)
+    const start = converter.pageToCanvas(
+      this.signaturePreviewStartX, this.signaturePreviewStartY)
+    const end = converter.pageToCanvas(
+      this.signaturePreviewEndX, this.signaturePreviewEndY)
+    const x: number = Math.min(start.x, end.x)
+    const y: number = Math.min(start.y, end.y)
+    const width: number = Math.abs(end.x - start.x)
+    const height: number = Math.abs(end.y - start.y)
+
+    this.context.save()
+    this.context.fillStyle = 'rgba(255, 122, 0, 0.18)'
+    this.context.strokeStyle = '#FF7A00'
+    this.context.lineWidth = 3
+    this.context.setLineDash([8, 5])
+    this.context.fillRect(x, y, width, height)
+    this.context.strokeRect(x, y, width, height)
+    this.context.restore()
+  }
+
+  private signaturePreviewLeftPx(): number {
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
+    const converter: CoordinateConverter = new CoordinateConverter(
+      viewport.scale, viewport.offsetX, viewport.offsetY)
+    return converter.pageToCanvas(
+      Math.min(this.signaturePreviewStartX, this.signaturePreviewEndX), 0).x
+  }
+
+  private signaturePreviewTopPx(): number {
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
+    const converter: CoordinateConverter = new CoordinateConverter(
+      viewport.scale, viewport.offsetX, viewport.offsetY)
+    return converter.pageToCanvas(
+      0, Math.min(this.signaturePreviewStartY, this.signaturePreviewEndY)).y
+  }
+
+  private signaturePreviewWidthPx(): number {
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
+    return mmToPx(Math.abs(
+      this.signaturePreviewEndX - this.signaturePreviewStartX)) * viewport.scale
+  }
+
+  private signaturePreviewHeightPx(): number {
+    const viewport: AnnotationRenderViewport = this.calculatePageViewport()
+    return mmToPx(Math.abs(
+      this.signaturePreviewEndY - this.signaturePreviewStartY)) * viewport.scale
   }
 
   private renderSearchHighlight(): void {
@@ -306,6 +414,45 @@ export struct PageCanvas {
     this.touchPath.push(end)
     this.onAnnotationGesture(this.pageIndex, start.x, start.y, end.x, end.y, this.touchPath.slice())
     this.touchPath = []
+  }
+
+  private handleSignaturePlacementTouch(event: TouchEvent): void {
+    if (event.touches.length === 0) {
+      return
+    }
+    event.stopPropagation()
+    const point: AnnotationPoint =
+      this.canvasPointToPage(event.touches[0].x, event.touches[0].y)
+    if (event.type === TouchType.Down) {
+      this.signaturePreviewStartX = point.x
+      this.signaturePreviewStartY = point.y
+      this.signaturePreviewEndX = point.x
+      this.signaturePreviewEndY = point.y
+      this.isSignaturePreviewVisible = true
+      this.render()
+      return
+    }
+    if (!this.isSignaturePreviewVisible) {
+      return
+    }
+    this.signaturePreviewEndX = point.x
+    this.signaturePreviewEndY = point.y
+    if (event.type === TouchType.Move) {
+      this.render()
+      return
+    }
+    if (event.type === TouchType.Up) {
+      if (this.onSignaturePlacement !== undefined) {
+        this.onSignaturePlacement(
+          this.pageIndex,
+          this.signaturePreviewStartX,
+          this.signaturePreviewStartY,
+          this.signaturePreviewEndX,
+          this.signaturePreviewEndY)
+      }
+      this.isSignaturePreviewVisible = false
+      this.render()
+    }
   }
 
   private handleAnnotationMoveTouch(event: TouchEvent, x: number, y: number): void {
