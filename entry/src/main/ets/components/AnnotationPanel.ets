@@ -4,9 +4,11 @@ import { AnnotationUiOptions } from '../model/AnnotationUiTypes'
 /** 手机端右侧批注抽屉，网络操作由外部通过回调交给 AnnotationManager。 */
 @Component
 export struct AnnotationPanel {
-  annotations: AnnotationDTO[] = []
-  replies: AnnotationReplyDTO[] = []
-  currentPageIndex: number = 0
+  @Prop annotations: AnnotationDTO[] = []
+  @Prop replies: AnnotationReplyDTO[] = []
+  @Prop currentPageIndex: number = 0
+  @Prop isLoading: boolean = false
+  @Prop errorMessage: string = ''
 
   onClose: () => void = (): void => {}
   onLocate: (pageIndex: number, annotationId: string) => void =
@@ -39,7 +41,7 @@ export struct AnnotationPanel {
   }
 
   private contentSummary(annotation: AnnotationDTO): string {
-    if (annotation.content !== undefined && annotation.content.trim().length > 0) {
+    if (typeof annotation.content === 'string' && annotation.content.trim().length > 0) {
       return annotation.content
     }
     return '位于第 ' + String(annotation.pageIndex + 1) + ' 页'
@@ -99,7 +101,35 @@ export struct AnnotationPanel {
       Divider()
         .color('#EEEEEE')
 
-      if (this.visibleAnnotations().length === 0) {
+      if (this.isLoading) {
+        Column({ space: 12 }) {
+          LoadingProgress()
+            .width(36)
+            .height(36)
+            .color('#E86F17')
+          Text('正在加载批注…')
+            .fontSize(14)
+            .fontColor('#888888')
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+      } else if (this.errorMessage.length > 0) {
+        Column({ space: 10 }) {
+          Text('批注加载失败')
+            .fontSize(17)
+            .fontColor('#D93025')
+          Text(this.errorMessage)
+            .fontSize(13)
+            .fontColor('#888888')
+            .textAlign(TextAlign.Center)
+            .maxLines(3)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 24, right: 24 })
+        .justifyContent(FlexAlign.Center)
+      } else if (this.visibleAnnotations().length === 0) {
         Column({ space: 10 }) {
           Text('暂无批注')
             .fontSize(17)

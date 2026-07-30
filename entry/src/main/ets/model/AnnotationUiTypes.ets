@@ -19,7 +19,7 @@ export class AnnotationToolConfig {
     return new AnnotationToolConfig(this.type, this.color, this.lineWidth, this.opacity)
   }
 }
-
+  
 export class AnnotationToolItem {
   type: OfdAnnotationType
   label: string

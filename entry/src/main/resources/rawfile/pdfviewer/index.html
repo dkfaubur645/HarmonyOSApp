@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #e8e8e8;
+      overflow: hidden;
+      font-family: sans-serif;
+    }
+    #viewer {
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      box-sizing: border-box;
+      padding: 8px 0 24px;
+    }
+    .page-container {
+      position: relative;
+      margin: 0 auto 12px;
+      background: white;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, .20);
+    }
+    .page, .annotation-layer {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .annotation-layer {
+      z-index: 2;
+      pointer-events: none;
+    }
+    .annotation-layer.enabled {
+      pointer-events: auto;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    .annotation-layer.move-enabled {
+      pointer-events: auto;
+      touch-action: pan-y pinch-zoom;
+      cursor: grab;
+    }
+    #status {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #666;
+      background: #f7f7f7;
+      z-index: 10;
+    }
+    #status.error {
+      color: #d93025;
+      padding: 24px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="status">正在加载 PDF…</div>
+  <div id="viewer"></div>
+  <script src="./pdf.min.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js';
+
+    let documentHandle = null;
+    let pdfBytes = null;
+    let zoom = 1;
+    let currentPage = 0;
+    let viewMode = 'continuous';
+    let renderVersion = 0;
+    let annotations = [];
+    let movePreview = null;
+    let annotationTool = {
+      type: '',
+      color: '#FFE58F',
+      lineWidth: .5,
+      opacity: .45
+    };
+    const stampImageCache = new Map();
+    let scrollNotifyTimer = 0;
+
+    function getOutputScale() {
+      const deviceScale = Number(window.devicePixelRatio) || 1;
+      return Math.max(1, Math.min(2, deviceScale));
+    }
+
+    function getAnnotationDisplaySize(canvas, container) {
+      const outputScale = Number(container.dataset.outputScale) || 1;
+      return {
+        width: Number(container.dataset.displayWidth) || canvas.clientWidth || canvas.width / outputScale,
+        height: Number(container.dataset.displayHeight) || canvas.clientHeight || canvas.height / outputScale,
+        outputScale
+      };
+    }
+
+    function prepareAnnotationContext(canvas, container, clearCanvas) {
+      const context = canvas.getContext('2d');
+      const display = getAnnotationDisplaySize(canvas, container);
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      if (clearCanvas) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      context.setTransform(display.outputScale, 0, 0, display.outputScale, 0, 0);
+      return context;
+    }
+
+    function setStatus(message, error) {
+      const status = document.getElementById('status');
+      status.textContent = message;
+      status.className = error ? 'error' : '';
+      status.style.display = message ? 'flex' : 'none';
+    }
+
+    function decodeBase64(base64) {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      return bytes;
+    }
+
+    async function renderPage(pageNumber, version) {
+      const page = await documentHandle.getPage(pageNumber);
+      if (version !== renderVersion) return;
+      const natural = page.getViewport({ scale: 1 });
+      const availableWidth = Math.max(100, window.innerWidth - 16);
+      const fitScale = availableWidth / natural.width;
+      const viewport = page.getViewport({ scale: fitScale * zoom });
+      const outputScale = getOutputScale();
+      const container = document.createElement('div');
+      container.className = 'page-container';
+      container.dataset.pageIndex = String(pageNumber - 1);
+      container.dataset.pageWidthMm = String(natural.width * 25.4 / 72);
+      container.dataset.pageHeightMm = String(natural.height * 25.4 / 72);
+      container.dataset.displayWidth = String(viewport.width);
+      container.dataset.displayHeight = String(viewport.height);
+      container.dataset.outputScale = String(outputScale);
+      container.style.width = viewport.width + 'px';
+      container.style.height = viewport.height + 'px';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'page';
+      canvas.width = Math.max(1, Math.ceil(viewport.width * outputScale));
+      canvas.height = Math.max(1, Math.ceil(viewport.height * outputScale));
+      canvas.style.width = viewport.width + 'px';
+      canvas.style.height = viewport.height + 'px';
+      const annotationCanvas = document.createElement('canvas');
+      annotationCanvas.className = annotationTool.type ?
+        'annotation-layer enabled' : 'annotation-layer move-enabled';
+      annotationCanvas.width = canvas.width;
+      annotationCanvas.height = canvas.height;
+      annotationCanvas.style.width = viewport.width + 'px';
+      annotationCanvas.style.height = viewport.height + 'px';
+      installAnnotationGesture(annotationCanvas, container, pageNumber - 1);
+      container.appendChild(canvas);
+      container.appendChild(annotationCanvas);
+      document.getElementById('viewer').appendChild(container);
+      await page.render({
+        canvasContext: canvas.getContext('2d', { alpha: false }),
+        viewport,
+        transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0]
+      }).promise;
+      drawPageAnnotations(annotationCanvas, container, pageNumber - 1);
+    }
+
+    async function renderDocument() {
+      if (!documentHandle) return;
+      const version = ++renderVersion;
+      const viewer = document.getElementById('viewer');
+      viewer.innerHTML = '';
+      setStatus('正在绘制 PDF…', false);
+      try {
+        if (viewMode === 'single') {
+          await renderPage(currentPage + 1, version);
+        } else {
+          for (let pageNumber = 1; pageNumber <= documentHandle.numPages; pageNumber++) {
+            await renderPage(pageNumber, version);
+          }
+        }
+        if (version === renderVersion) {
+          setStatus('', false);
+          if (viewMode === 'continuous') {
+            scrollToPage(currentPage);
+          }
+        }
+      } catch (error) {
+        if (version === renderVersion) {
+          setStatus('PDF 绘制失败：' + String(error), true);
+        }
+      }
+    }
+
+    function scrollToPage(pageIndex) {
+      const page = document.querySelector('.page-container[data-page-index="' + pageIndex + '"]');
+      if (page) page.scrollIntoView({ block: 'start' });
+    }
+
+    function parsePoints(value) {
+      if (Array.isArray(value)) return value;
+      if (typeof value !== 'string' || !value) return [];
+      try {
+        const parsed = JSON.parse(value);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function drawPageAnnotations(canvas, container, pageIndex) {
+      const context = prepareAnnotationContext(canvas, container, true);
+      const display = getAnnotationDisplaySize(canvas, container);
+      const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
+      const pageHeightMm = Number(container.dataset.pageHeightMm) || 297;
+      const scaleX = display.width / pageWidthMm;
+      const scaleY = display.height / pageHeightMm;
+      annotations.filter(item => Number(item.pageIndex) === pageIndex && !item.hidden)
+        .forEach(item => {
+          const drawable = movePreview && movePreview.annotationId === item.id ?
+            translateAnnotation(item, movePreview.deltaX, movePreview.deltaY) : item;
+          drawAnnotation(context, drawable, scaleX, scaleY);
+        });
+    }
+
+    function translateAnnotation(item, deltaX, deltaY) {
+      const moved = {
+        ...item,
+        x: Number(item.x || 0) + deltaX,
+        y: Number(item.y || 0) + deltaY
+      };
+      const points = parsePoints(item.pathPoints);
+      if (points.length > 0) {
+        moved.pathPoints = points.map(point => [
+          Number(point.x ?? point[0]) + deltaX,
+          Number(point.y ?? point[1]) + deltaY
+        ]);
+      }
+      return moved;
+    }
+
+    function hitTestAnnotation(pageIndex, point) {
+      const tolerance = 3;
+      for (let index = annotations.length - 1; index >= 0; index--) {
+        const item = annotations[index];
+        if (!item.id || Number(item.pageIndex) !== pageIndex || item.hidden) continue;
+        const left = Number(item.x || 0) - tolerance;
+        const top = Number(item.y || 0) - tolerance;
+        const right = Number(item.x || 0) + Math.abs(Number(item.width || 0)) + tolerance;
+        const bottom = Number(item.y || 0) + Math.abs(Number(item.height || 0)) + tolerance;
+        if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) {
+          return item;
+        }
+      }
+      return null;
+    }
+
+    function drawAnnotation(context, item, scaleX, scaleY) {
+      const x = Number(item.x || 0) * scaleX;
+      const y = Number(item.y || 0) * scaleY;
+      const width = Number(item.width || 0) * scaleX;
+      const height = Number(item.height || 0) * scaleY;
+      const color = item.strokeColor || item.color || '#E86F17';
+      const opacity = Number(item.opacity ?? 1);
+      const lineWidth = Math.max(1, Number(item.lineWidth || .5) * (scaleX + scaleY) / 2);
+      const type = String(item.type || '').toUpperCase();
+      context.save();
+      context.globalAlpha = Math.max(0, Math.min(1, opacity));
+      context.fillStyle = item.color || color;
+      context.strokeStyle = color;
+      context.lineWidth = lineWidth;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      if (type === 'HIGHLIGHT') {
+        context.fillRect(x, y, width, height);
+      } else if (type === 'UNDERLINE') {
+        drawLine(context, x, y + height, x + width, y + height);
+      } else if (type === 'STRIKEOUT') {
+        drawLine(context, x, y + height / 2, x + width, y + height / 2);
+      } else if (type === 'REPLACE') {
+        drawLine(context, x, y + height / 2, x + width, y + height / 2);
+        if (item.content) {
+          drawWrappedText(context, String(item.content), x + 3, y + height + 3,
+            Math.max(width, 40), Math.max(12, Number(item.fontSize || 3.5) * scaleY),
+            item.fontColor || color);
+        }
+      } else if (type === 'SQUIGGLY') {
+        context.beginPath();
+        const baseline = y + height;
+        for (let px = x; px <= x + width; px += 3) {
+          const py = baseline + (Math.floor((px - x) / 3) % 2 === 0 ? -2 : 2);
+          if (px === x) context.moveTo(px, py); else context.lineTo(px, py);
+        }
+        context.stroke();
+      } else if (type === 'CIRCLE' || type === 'ELLIPSE') {
+        context.beginPath();
+        context.ellipse(x + width / 2, y + height / 2,
+          Math.abs(width / 2), Math.abs(height / 2), 0, 0, Math.PI * 2);
+        context.stroke();
+      } else if (type === 'ARROW') {
+        const arrowPoints = parsePoints(item.pathPoints);
+        let startX = x;
+        let startY = y;
+        let endX = x + width;
+        let endY = y + height;
+        if (arrowPoints.length >= 2) {
+          const first = arrowPoints[0];
+          const last = arrowPoints[arrowPoints.length - 1];
+          startX = Number(first.x ?? first[0]) * scaleX;
+          startY = Number(first.y ?? first[1]) * scaleY;
+          endX = Number(last.x ?? last[0]) * scaleX;
+          endY = Number(last.y ?? last[1]) * scaleY;
+        }
+        drawLine(context, startX, startY, endX, endY);
+        const angle = Math.atan2(endY - startY, endX - startX);
+        const size = Math.max(8, lineWidth * 4);
+        drawLine(context, endX, endY,
+          endX - size * Math.cos(angle - Math.PI / 6),
+          endY - size * Math.sin(angle - Math.PI / 6));
+        drawLine(context, endX, endY,
+          endX - size * Math.cos(angle + Math.PI / 6),
+          endY - size * Math.sin(angle + Math.PI / 6));
+      } else if (type === 'FREEHAND') {
+        const points = parsePoints(item.pathPoints);
+        context.beginPath();
+        points.forEach((point, index) => {
+          const px = Number(point.x ?? point[0]) * scaleX;
+          const py = Number(point.y ?? point[1]) * scaleY;
+          if (index === 0) context.moveTo(px, py); else context.lineTo(px, py);
+        });
+        context.stroke();
+      } else if (type === 'RECTANGLE') {
+        context.strokeRect(x, y, width, height);
+      } else if (type === 'TEXTBOX') {
+        context.strokeRect(x, y, width, height);
+        drawWrappedText(context, String(item.content || ''), x + 4, y + 4,
+          Math.max(1, width - 8), Math.max(12, Number(item.fontSize || 3.5) * scaleY),
+          item.fontColor || color);
+      } else if (type === 'STICKYNOTE') {
+        context.fillStyle = item.color || '#FFD54F';
+        context.fillRect(x, y, width, height);
+        context.strokeRect(x, y, width, height);
+        drawWrappedText(context, String(item.content || ''), x + 4, y + 4,
+          Math.max(1, width - 8), Math.max(11, Number(item.fontSize || 3.5) * scaleY),
+          item.fontColor || '#333333');
+      } else if (type === 'STAMP') {
+        drawStamp(context, item, x, y, width, height);
+      } else if (type === 'LINK') {
+        context.setLineDash([6, 4]);
+        context.strokeRect(x, y, width, height);
+      } else {
+        context.strokeRect(x, y, width, height);
+      }
+      context.restore();
+    }
+
+    function drawWrappedText(context, text, x, y, maxWidth, fontSize, color) {
+      context.save();
+      context.globalAlpha = 1;
+      context.fillStyle = color;
+      context.font = fontSize + 'px sans-serif';
+      context.textBaseline = 'top';
+      const lineHeight = fontSize * 1.2;
+      let line = '';
+      let lineY = y;
+      for (const character of text) {
+        if (character === '\n') {
+          context.fillText(line, x, lineY);
+          line = '';
+          lineY += lineHeight;
+          continue;
+        }
+        const candidate = line + character;
+        if (line && context.measureText(candidate).width > maxWidth) {
+          context.fillText(line, x, lineY);
+          line = character;
+          lineY += lineHeight;
+        } else {
+          line = candidate;
+        }
+      }
+      if (line) context.fillText(line, x, lineY);
+      context.restore();
+    }
+
+    function drawStamp(context, item, x, y, width, height) {
+      const raw = String(item.stampBase64 || '');
+      if (!raw) {
+        context.strokeRect(x, y, width, height);
+        context.fillText('STAMP', x + 4, y + 4);
+        return;
+      }
+      let source = raw;
+      if (!raw.startsWith('data:')) {
+        let mediaType = 'image/png';
+        try {
+          const prefix = atob(raw.slice(0, Math.min(raw.length, 160)));
+          if (prefix.includes('<svg')) {
+            mediaType = 'image/svg+xml';
+          }
+        } catch (_) {
+          mediaType = 'image/png';
+        }
+        source = 'data:' + mediaType + ';base64,' + raw;
+      }
+      const cached = stampImageCache.get(source);
+      if (cached && cached.complete) {
+        context.drawImage(cached, x, y, width, height);
+        return;
+      }
+      if (!cached) {
+        const image = new Image();
+        stampImageCache.set(source, image);
+        image.onload = refreshAnnotationLayers;
+        image.src = source;
+      }
+      context.strokeRect(x, y, width, height);
+    }
+
+    function drawLine(context, x1, y1, x2, y2) {
+      context.beginPath();
+      context.moveTo(x1, y1);
+      context.lineTo(x2, y2);
+      context.stroke();
+    }
+
+    function installAnnotationGesture(canvas, container, pageIndex) {
+      let start = null;
+      let points = [];
+      let moving = null;
+      const toMillimetres = event => {
+        const rect = canvas.getBoundingClientRect();
+        const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
+        const pageHeightMm = Number(container.dataset.pageHeightMm) || 297;
+        return {
+          x: Math.max(0, Math.min(pageWidthMm, (event.clientX - rect.left) * pageWidthMm / rect.width)),
+          y: Math.max(0, Math.min(pageHeightMm, (event.clientY - rect.top) * pageHeightMm / rect.height))
+        };
+      };
+      canvas.addEventListener('pointerdown', event => {
+        if (!annotationTool.type) {
+          const point = toMillimetres(event);
+          const matched = hitTestAnnotation(pageIndex, point);
+          if (!matched) return;
+          event.preventDefault();
+          canvas.setPointerCapture(event.pointerId);
+          moving = {
+            annotationId: matched.id,
+            start: point,
+            deltaX: 0,
+            deltaY: 0
+          };
+          return;
+        }
+        event.preventDefault();
+        canvas.setPointerCapture(event.pointerId);
+        start = toMillimetres(event);
+        points = [start];
+      });
+      canvas.addEventListener('pointermove', event => {
+        if (moving) {
+          event.preventDefault();
+          const point = toMillimetres(event);
+          moving.deltaX = point.x - moving.start.x;
+          moving.deltaY = point.y - moving.start.y;
+          movePreview = moving;
+          drawPageAnnotations(canvas, container, pageIndex);
+          return;
+        }
+        if (!start) return;
+        event.preventDefault();
+        points.push(toMillimetres(event));
+        drawGesturePreview(canvas, container, pageIndex, start, toMillimetres(event), points);
+      });
+      canvas.addEventListener('pointerup', event => {
+        if (moving) {
+          event.preventDefault();
+          const point = toMillimetres(event);
+          moving.deltaX = point.x - moving.start.x;
+          moving.deltaY = point.y - moving.start.y;
+          annotations = annotations.map(item =>
+            item.id === moving.annotationId ?
+              translateAnnotation(item, moving.deltaX, moving.deltaY) : item);
+          movePreview = null;
+          drawPageAnnotations(canvas, container, pageIndex);
+          if (window.pdfAnnotationBridge &&
+            typeof window.pdfAnnotationBridge.onAnnotationMove === 'function') {
+            window.pdfAnnotationBridge.onAnnotationMove(
+              moving.annotationId, pageIndex, moving.deltaX, moving.deltaY);
+          }
+          moving = null;
+          return;
+        }
+        if (!start) return;
+        event.preventDefault();
+        const end = toMillimetres(event);
+        points.push(end);
+        if (window.pdfAnnotationBridge &&
+          typeof window.pdfAnnotationBridge.onGesture === 'function') {
+          window.pdfAnnotationBridge.onGesture(
+            pageIndex, start.x, start.y, end.x, end.y, JSON.stringify(points));
+        }
+        start = null;
+        points = [];
+      });
+      canvas.addEventListener('pointercancel', () => {
+        start = null;
+        points = [];
+        moving = null;
+        movePreview = null;
+        drawPageAnnotations(canvas, container, pageIndex);
+      });
+    }
+
+    function drawGesturePreview(canvas, container, pageIndex, start, end, points) {
+      drawPageAnnotations(canvas, container, pageIndex);
+      const display = getAnnotationDisplaySize(canvas, container);
+      const pageWidthMm = Number(container.dataset.pageWidthMm) || 210;
+      const pageHeightMm = Number(container.dataset.pageHeightMm) || 297;
+      const scaleX = display.width / pageWidthMm;
+      const scaleY = display.height / pageHeightMm;
+      const preview = {
+        type: annotationTool.type,
+        pageIndex,
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.abs(end.x - start.x),
+        height: Math.abs(end.y - start.y),
+        color: annotationTool.color,
+        strokeColor: annotationTool.color,
+        lineWidth: annotationTool.lineWidth,
+        opacity: annotationTool.opacity,
+        pathPoints: annotationTool.type === 'FREEHAND' || annotationTool.type === 'ARROW' ?
+          points : undefined
+      };
+      drawAnnotation(prepareAnnotationContext(canvas, container, false), preview, scaleX, scaleY);
+    }
+
+    function refreshAnnotationLayers() {
+      document.querySelectorAll('.page-container').forEach(container => {
+        const canvas = container.querySelector('.annotation-layer');
+        if (!canvas) return;
+        canvas.className = annotationTool.type ?
+          'annotation-layer enabled' : 'annotation-layer move-enabled';
+        drawPageAnnotations(canvas, container, Number(container.dataset.pageIndex));
+      });
+    }
+
+    window.loadPdfBase64 = async function(base64) {
+      try {
+        setStatus('正在解析 PDF…', false);
+        pdfBytes = decodeBase64(base64);
+        documentHandle = await pdfjsLib.getDocument({
+          data: pdfBytes,
+          cMapUrl: '',
+          disableFontFace: false,
+          useSystemFonts: true
+        }).promise;
+        await renderDocument();
+        return String(documentHandle.numPages);
+      } catch (error) {
+        setStatus('PDF 解析失败：' + String(error), true);
+        throw error;
+      }
+    };
+
+    window.setPdfZoom = function(value) {
+      zoom = Math.max(.5, Math.min(3, Number(value) || 1));
+      renderDocument();
+    };
+
+    window.setPdfPage = function(pageIndex) {
+      currentPage = Math.max(0, Number(pageIndex) || 0);
+      if (viewMode === 'single') renderDocument();
+      else scrollToPage(currentPage);
+    };
+
+    window.setPdfViewMode = function(mode) {
+      viewMode = mode === 'single' ? 'single' : 'continuous';
+      renderDocument();
+    };
+
+    window.setPdfAnnotations = function(value) {
+      annotations = Array.isArray(value) ? value : [];
+      refreshAnnotationLayers();
+    };
+
+    window.setPdfAnnotationTool = function(value) {
+      annotationTool = value || annotationTool;
+      refreshAnnotationLayers();
+    };
+
+    document.getElementById('viewer').addEventListener('scroll', () => {
+      if (viewMode !== 'continuous') return;
+      clearTimeout(scrollNotifyTimer);
+      scrollNotifyTimer = setTimeout(() => {
+        const viewer = document.getElementById('viewer');
+        const viewerTop = viewer.getBoundingClientRect().top;
+        let closestIndex = currentPage;
+        let closestDistance = Number.MAX_VALUE;
+        document.querySelectorAll('.page-container').forEach(container => {
+          const distance = Math.abs(container.getBoundingClientRect().top - viewerTop - 8);
+          if (distance < closestDistance) {
+            closestDistance = distance;
+            closestIndex = Number(container.dataset.pageIndex);
+          }
+        });
+        if (closestIndex !== currentPage) {
+          currentPage = closestIndex;
+          if (window.pdfAnnotationBridge &&
+            typeof window.pdfAnnotationBridge.onPageChanged === 'function') {
+            window.pdfAnnotationBridge.onPageChanged(currentPage);
+          }
+        }
+      }, 80);
+    }, { passive: true });
+  </script>
+</body>
+</html>

@@ -4,6 +4,12 @@
  * 核心功能：毫米 ↔ 像素 双向换算，以及视口缩放计算
  * 换算基准：1mm = 3.78px（96 DPI，即 1 英寸 = 96px，1 英寸 = 25.4mm）
  */
+
+export interface Point {
+  x: number
+  y: number
+}
+
 // ============================================================
 // 1. 基础换算（固定比例）
 // ============================================================
@@ -130,22 +136,24 @@ export class CoordinateConverter {
    * @param yMm 页面 y 坐标（mm）
    * @returns Canvas 坐标（px）
    */
-  pageToCanvas(xMm: number, yMm: number): { x: number; y: number } {
-    return {
+  pageToCanvas(xMm: number, yMm: number): Point {
+    const result: Point = {
       x: this.mmToPx(xMm) + this.offsetX,
       y: this.mmToPx(yMm) + this.offsetY,
     }
+    return result
   }
 
   /**
    * Canvas 坐标（px）→ 页面坐标（mm）
    * 用于鼠标/触摸事件位置转换
    */
-  canvasToPage(px: number, py: number): { x: number; y: number } {
-    return {
+  canvasToPage(px: number, py: number): Point {
+    const result: Point = {
       x: this.pxToMm(px - this.offsetX),
       y: this.pxToMm(py - this.offsetY),
     }
+    return result
   }
 
   /** 更新缩放和偏移 */
@@ -161,8 +169,9 @@ export class CoordinateConverter {
   }
 
   /** 获取当前偏移 */
-  getOffset(): { x: number; y: number } {
-    return { x: this.offsetX, y: this.offsetY }
+  getOffset(): Point {
+    const result: Point = { x: this.offsetX, y: this.offsetY }
+    return result
   }
 }
 
@@ -177,7 +186,7 @@ export class CoordinateConverter {
  * @returns 像素坐标数组
  */
 export function mmPointsToPx(points: number[][], scale: number = 1): number[][] {
-  return points.map(([x, y]) => [mmToPx(x) * scale, mmToPx(y) * scale])
+  return points.map((point: number[]) => [mmToPx(point[0]) * scale, mmToPx(point[1]) * scale])
 }
 
 /**

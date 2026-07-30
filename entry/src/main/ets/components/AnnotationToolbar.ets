@@ -4,13 +4,23 @@ import { AnnotationToolConfig, AnnotationToolItem, AnnotationUiOptions } from '.
 /** 画布下方的批注配置工具栏，由 B 通过 onConfigChange 接收当前配置。 */
 @Component
 export struct AnnotationToolbar {
+  initialConfig: AnnotationToolConfig = new AnnotationToolConfig()
   @State private currentType: OfdAnnotationType = 'HIGHLIGHT'
   @State private currentColor: string = '#FFF59D'
   @State private currentLineWidth: number = 0.5
   @State private currentOpacity: number = 0.45
 
   onConfigChange: (config: AnnotationToolConfig) => void = (config: AnnotationToolConfig): void => {}
+  onStampRequest: () => void = (): void => {}
   onClose: () => void = (): void => {}
+
+  aboutToAppear(): void {
+    const config: AnnotationToolConfig = this.initialConfig.copy()
+    this.currentType = config.type
+    this.currentColor = config.color
+    this.currentLineWidth = config.lineWidth
+    this.currentOpacity = config.opacity
+  }
 
   private notifyConfigChange(): void {
     this.onConfigChange(new AnnotationToolConfig(
@@ -51,6 +61,9 @@ export struct AnnotationToolbar {
               .onClick(() => {
                 this.currentType = item.type
                 this.notifyConfigChange()
+                if (item.type === 'STAMP') {
+                  this.onStampRequest()
+                }
               })
           }, (item: AnnotationToolItem) => item.type)
         }
