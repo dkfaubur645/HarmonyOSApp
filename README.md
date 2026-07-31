@@ -15,42 +15,72 @@
 ```
 entry/src/main/ets/
 │
-├── pages/                          # 页面层
-│   ├── Index.ets                   # 首页（文件选择 + 基本入口）
-│   └── EditorPage.ets              # 编辑器页面（核心工作区）
-│
-├── components/                     # 可复用组件层
-│   ├── Toolbar.ets                 # 顶部工具栏
-│   ├── BottomBar.ets               # 底部操作栏
-│   ├── AnnotationPanel.ets         # 批注面板
-│   ├── OutlinePanel.ets            # 书签大纲面板
-│   ├── ThumbnailPanel.ets          # 缩略图面板
-│   └── AnnotationToolbar.ets       # 批注绘制工具栏
-│
 ├── api/                            # 网络层
-│   └── OfdApi.ets                  # 36 个接口封装
-│
-├── model/                          # 数据模型
-│   └── OfdTypes.ets                # 所有类型定义（对应 API 文档第四节）
-│
-├── utils/                          # 工具函数
-│   ├── CoordinateUtil.ets          # mm ↔ px 换算
-│   ├── RenderUtil.ets              # 页面渲染引擎
-│   ├── PathParser.ets              # PATH 路径解析（SVG d 字符串解析）
-│   └── FileUtil.ets                # 文件读写工具
+│   ├── OfdApi.ets                  # 36 个接口封装
+│   ├── OfdAnnotationApiAdapter.ets # 批注 API 适配器
+│   └── OfficeImportApi.ets         # Office 文档导入 API
 │
 ├── business/                       # 业务逻辑层
 │   ├── DocumentManager.ets         # 文档管理（打开/保存/渲染）
 │   ├── AnnotationManager.ets       # 批注管理（CRUD + 类型处理）
-│   └── ExportManager.ets           # 导出/转换/安全
+│   ├── AnnotationFactory.ets      # 批注工厂
+│   ├── AnnotationRenderEngine.ets  # 批注渲染引擎
+│   ├── AnnotationUiController.ets  # 批注 UI 控制器
+│   ├── AnnotationValidator.ets     # 批注验证器
+│   ├── DocumentToolsManager.ets    # 文档工具管理
+│   ├── ExportManager.ets           # 导出/转换/安全
+│   ├── ExportConvertManager.ets    # 格式转换管理
+│   ├── OfficeImportManager.ets     # Office 导入管理
+│   └── SignWatermarkManager.ets    # 签章/水印管理
+│
+├── components/                     # 可复用组件层
+│   ├── Toolbar.ets                 # 顶部工具栏
+│   ├── BottomBar.ets               # 底部操作栏
+│   ├── PageCanvas.ets              # 页面画布
+│   ├── PagePanel.ets               # 页面面板
+│   ├── AnnotationPanel.ets         # 批注面板
+│   ├── AnnotationInputPanel.ets    # 批注输入面板
+│   ├── AnnotationReplyPanel.ets     # 批注回复面板
+│   ├── AnnotationToolbar.ets       # 批注绘制工具栏
+│   ├── AnnotationCanvasRenderer.ets # 批注画布渲染器
+│   ├── DocumentActionPanel.ets     # 文档操作面板
+│   ├── ElementEditToolbar.ets      # 元素编辑工具栏
+│   ├── ElementEditor.ets           # 元素编辑器
+│   ├── OutlinePanel.ets            # 书签大纲面板
+│   ├── ThumbnailPanel.ets          # 缩略图面板
+│   ├── PageJumpDialog.ets          # 页面跳转对话框
+│   ├── StampPickerPanel.ets        # 印章选择面板
+│   └── PdfViewer.ets               # PDF 查看器
+│
+├── model/                          # 数据模型
+│   ├── OfdTypes.ets                # OFD 类型定义
+│   ├── AnnotationTypes.ets         # 批注类型定义
+│   ├── AnnotationRenderTypes.ets   # 批注渲染类型
+│   ├── AnnotationUiTypes.ets       # 批注 UI 类型
+│   ├── DocumentToolTypes.ets       # 文档工具类型
+│   ├── ExportConvertTypes.ets      # 导出转换类型
+│   ├── SignWatermarkTypes.ets      # 签章水印类型
+│   └── StampTypes.ets              # 印章类型
+│
+├── pages/                          # 页面层
+│   ├── Index.ets                   # 首页（文件选择 + 基本入口）
+│   └── EditorPage.ets              # 编辑器页面（核心工作区）
 │
 ├── store/                          # 全局状态管理
 │   └── AppState.ets                # AppStorage 全局状态
 │
-├── entryability/                   # 应用入口（保持不变）
+├── utils/                          # 工具函数
+│   ├── CoordinateUtil.ets          # mm ↔ px 换算
+│   ├── RenderUtil.ets              # 页面渲染引擎
+│   ├── PathParser.ets              # PATH 路径解析
+│   ├── FileUtil.ets                # 文件读写工具
+│   ├── ElementHitTestUtil.ets      # 元素碰撞检测
+│   └── ProgressSimulator.ets       # 进度模拟器
+│
+├── entryability/                   # 应用入口
 │   └── EntryAbility.ets
 │
-└── entrybackupability/             # 备份能力（保持不变）
+└── entrybackupability/             # 备份能力
     └── EntryBackupAbility.ets
 ```
 

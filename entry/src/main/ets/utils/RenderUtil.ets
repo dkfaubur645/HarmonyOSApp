@@ -287,23 +287,26 @@ export class RenderUtil {
 
   private static renderText(context: CanvasRenderingContext2D, element: ElementDTO,
     x: number, y: number, scale: number): void {
-    // ===== 0. 获取文本内容，textContent 优先，其次 content =====
-    const rawContent: string = element.textContent ?? element.content ?? ''
-    if (rawContent === '') {
+    const content: string = element.textContent ?? element.content ?? ''
+    if (content.length === 0) {
       return
     }
-    const content: string = rawContent
-    const hasTextContent: boolean = (element.textContent?.length ?? 0) > 0
 
     context.save()
     try {
-      // ===== 1. 字体样式 =====
-      const fontSize: number = RenderUtil.resolveFontSizePx(element, scale)
-      const fontSizeMm: number = element.fontSize ?? 0
-      const fontSizeScaled: number = fontSizeMm > 0 ? mmToPx(fontSizeMm) * scale  : fontSize
+      // ===== 1. 字号解析 =====
+      let fontSizePx: number = 0
+      if (element.fontSize !== undefined && Number.isFinite(element.fontSize) && element.fontSize > 0) {
+        fontSizePx = mmToPx(element.fontSize) * scale
+      } else {
+        fontSizePx = RenderUtil.resolveFontSizePx(element, scale)
+      }
+      fontSizePx = Math.max(1, fontSizePx)
+
+      // ===== 2. 字体族 =====
       const fontFamily: string = element.fontFamily || 'SimSun, 宋体, serif'
 
-      // ===== 字重：fontWeight 优先，其次 bold 布尔 =====
+      // ===== 3. 字重 =====
       let fontWeight: string = 'normal'
       if (element.fontWeight !== undefined) {
         fontWeight = element.fontWeight
@@ -311,7 +314,7 @@ export class RenderUtil {
         fontWeight = 'bold'
       }
 
-      // ===== 字形：fontStyle 优先，其次 italic 布尔 =====
+      // ===== 4. 字形 =====
       let fontStyle: string = 'normal'
       if (element.fontStyle !== undefined) {
         fontStyle = element.fontStyle
@@ -319,78 +322,99 @@ export class RenderUtil {
         fontStyle = 'italic'
       }
 
-      context.font = `${fontStyle} ${fontWeight} ${fontSizeScaled*2.5}px ${fontFamily}`
+      context.font = `${fontWeight} ${fontSizePx*2.5}px ${fontFamily}`
 
-      // ===== 2. 颜色：fontColor 优先（textContent 模式），其次 color =====
-      let color: string = '#000000'
-      if (hasTextContent && element.fontColor) {
-        color = element.fontColor
-      } else if (element.color) {
-        color = element.color
-      }
+      // ===== 5. 颜色 =====
+      const color: string = element.fontColor || element.color || '#000000'
       context.fillStyle = color
 
-      // ===== 3. 对齐方式：textAlign 支持 left/center/right =====
+      // ===== 6. 对齐方式 =====
       const textAlign: string = element.textAlign || 'left'
-      const alignStart: string = textAlign === 'center' ? 'center' :
+      const alignMode: 'left' | 'center' | 'right' =
+        textAlign === 'center' ? 'center' :
         textAlign === 'right' ? 'right' : 'left'
-      context.textAlign = alignStart as 'left' | 'center' | 'right'
       context.textBaseline = 'top'
 
-      // ===== 4. 字间距和行间距 =====
+      // ===== 7. 字间距和行间距 =====
       const letterSpacingPx: number = mmToPx(element.letterSpacingMm ?? 0) * scale
       const lineSpacingPx: number = mmToPx(element.lineSpacingMm ?? 0) * scale
 
-      // ===== 5. 分行绘制（支持 \n 换行符） =====
+      // ===== 8. 斜体：用 skew transform 模拟 =====
+      const isItalic: boolean = fontStyle === 'italic'
+      const italicK: number = 0.2
+
+      // ===== 9. 分行绘制（支持 \n 换行符） =====
       const lines: string[] = content.split('\n')
-      const lineHeightPx: number = fontSizeScaled + lineSpacingPx
+      const lineHeightPx: number = fontSizePx + lineSpacingPx
+
+      // 预测量宽度（用于 boxWidthPx 为 0 时的 fallback）
+      const lineWidths: number[] = new Array(lines.length)
+      for (let i: number = 0; i < lines.length; i++) {
+        lineWidths[i] = context.measureText(lines[i]).width
+      }
+
+      // 元素框宽度（作为对齐基准），若为 0 则使用最大行宽作为 fallback
+      const boxWidthPx: number = mmToPx(element.width || 0) * scale
+      const effectiveWidthPx: number = boxWidthPx > 0 ? boxWidthPx :
+        lineWidths.length > 0 ? Math.max(...lineWidths) : 0
+
+      // 保存基础状态，用于每行独立应用斜体变换
+      context.save()
 
       for (let i: number = 0; i < lines.length; i++) {
         const line: string = lines[i]
         const lineY: number = y + i * lineHeightPx
 
-        // 对齐偏移（多行时 textAlign 需要按行宽度计算）
-        let lineX: number = x
-        if (textAlign === 'center') {
-          const lineWidth: number = context.measureText(line).width
-          lineX = x + lineWidth / 2
-        } else if (textAlign === 'right') {
-          const lineWidth: number = context.measureText(line).width
-          lineX = x + lineWidth
+        // 为每一行单独保存状态并应用带 y 轴补偿的斜体变换
+        context.save()
+        if (isItalic) {
+          context.transform(1, 0, -italicK, 1, italicK * lineY, 0)
         }
 
-        // 没有字间距，直接绘制整行
+        // 使用有效宽度计算对齐基准点
+        let lineX: number = x
+        if (alignMode === 'center') {
+          lineX = x + effectiveWidthPx / 2
+        } else if (alignMode === 'right') {
+          lineX = x + effectiveWidthPx
+        }
+
         if (letterSpacingPx === 0) {
+          // 无字间距：使用 Canvas textAlign 机制
+          context.textAlign = alignMode
           context.fillText(line, lineX, lineY)
         } else {
-          // 有字间距，逐字符绘制
-          let currentX: number = x
-          if (textAlign === 'center') {
-            const totalWidth: number = RenderUtil.measureTextWithSpacing(
-              context, line, letterSpacingPx)
-            currentX = x + totalWidth / 2 - totalWidth / 2
-          } else if (textAlign === 'right') {
-            const totalWidth: number = RenderUtil.measureTextWithSpacing(
-              context, line, letterSpacingPx)
-            currentX = x - totalWidth
+          // 有字间距：手动逐字符绘制，使用左对齐
+          const totalWidth: number = RenderUtil.measureTextWithSpacing(
+            context, line, letterSpacingPx)
+
+          context.textAlign = 'left'
+
+          // 根据对齐方式确定起始位置（基于有效宽度）
+          let startX: number = x
+          if (alignMode === 'center') {
+            startX = x + (effectiveWidthPx - totalWidth) / 2
+          } else if (alignMode === 'right') {
+            startX = x + effectiveWidthPx - totalWidth
           }
+
+          let currentX: number = startX
           for (let j: number = 0; j < line.length; j++) {
             const char: string = line.charAt(j)
-            let drawX: number = currentX
-            if (textAlign === 'center') {
-              const totalWidth: number = RenderUtil.measureTextWithSpacing(
-                context, line, letterSpacingPx)
-              drawX = x - totalWidth / 2 + currentX
-            } else if (textAlign === 'right') {
-              const totalWidth: number = RenderUtil.measureTextWithSpacing(
-                context, line, letterSpacingPx)
-              drawX = x - totalWidth + currentX
-            }
-            context.fillText(char, drawX, lineY)
+            context.fillText(char, currentX, lineY)
             currentX += context.measureText(char).width + letterSpacingPx
           }
+
+          // 恢复原对齐方式
+          context.textAlign = alignMode
         }
+
+        // 恢复到行保存前的状态（撤销斜体变换）
+        context.restore()
       }
+
+      // 恢复到基础状态
+      context.restore()
     } catch (error) {
       console.warn('[RenderUtil] 渲染文本失败:', error)
     }
@@ -424,7 +448,7 @@ export class RenderUtil {
       Number.isFinite(element.fontSize) && element.fontSize > 0 ? element.fontSize : 0
     let fontSizePx: number = rawFontSizeMm > 0 ? mmToPx(rawFontSizeMm) * scale : 0
     const boxHeightPx: number = element.height > 0 ? mmToPx(element.height) * scale : 0
-    const content: string = element.content || ''
+    const content: string = element.textContent ?? element.content ?? ''
     const singleHorizontalLine: boolean =
       !element.verticalLayout && !element.passwordGrid &&
       content.indexOf('\n') < 0 && content.indexOf('\r') < 0

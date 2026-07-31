@@ -7,6 +7,7 @@ export struct AnnotationReplyPanel {
   @Prop isLoading: boolean = false
 
   onClose: () => void = (): void => {}
+  onBack: () => void = (): void => {}
   onSubmit: (replyId: string, content: string) => void =
     (replyId: string, content: string): void => {}
   onDelete: (reply: AnnotationReplyDTO) => void =
@@ -42,21 +43,31 @@ export struct AnnotationReplyPanel {
   build() {
     Column() {
       Row() {
-        Text('批注回复')
-          .fontSize(19)
-          .fontWeight(FontWeight.Bold)
-          .layoutWeight(1)
+        Button('← 返回')
+          .type(ButtonType.Normal)
+          .fontSize(13)
+          .height(32)
+          .backgroundColor('#F0F0F0')
+          .fontColor('#555555')
+          .borderRadius(8)
+          .onClick(() => this.onBack())
 
         Text(String(this.annotationReplies().length) + ' 条')
           .fontSize(13)
           .fontColor('#888888')
-          .margin({ right: 12 })
+          .margin({ left: 12, right: 12 })
+
+        Text('批注回复')
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .layoutWeight(1)
 
         Button('关闭')
           .fontSize(13)
           .height(32)
           .backgroundColor('#F0F0F0')
           .fontColor('#555555')
+          .borderRadius(8)
           .onClick(() => this.onClose())
       }
       .width('100%')

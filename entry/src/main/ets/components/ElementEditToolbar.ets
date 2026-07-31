@@ -24,6 +24,8 @@ export interface ElementPropertyUpdates {
   fontWeight?: 'normal' | 'bold'
   fontStyle?: 'normal' | 'italic'
   textAlign?: 'left' | 'center' | 'right'
+  bold?: boolean
+  italic?: boolean
 }
 
 @Component
@@ -561,7 +563,10 @@ export struct ElementEditToolbar {
       .borderRadius(6)
       .onClick(() => {
         this.fieldFontWeight = value
-        this.emit({ fontWeight: value as 'normal' | 'bold' })
+        this.emit({
+          fontWeight: value as 'normal' | 'bold',
+          bold: value === 'bold'
+        })
       })
   }
 
@@ -595,7 +600,10 @@ export struct ElementEditToolbar {
       .borderRadius(6)
       .onClick(() => {
         this.fieldFontStyle = value
-        this.emit({ fontStyle: value as 'normal' | 'italic' })
+        this.emit({
+          fontStyle: value as 'normal' | 'italic',
+          italic: value === 'italic'
+        })
       })
   }
 

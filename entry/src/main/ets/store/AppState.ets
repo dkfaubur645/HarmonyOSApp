@@ -332,13 +332,18 @@ export class AppState {
     if (updates.scaleX !== undefined) { el.scaleX = updates.scaleX }
     if (updates.scaleY !== undefined) { el.scaleY = updates.scaleY }
     if (updates.strokeColor !== undefined) { el.strokeColor = updates.strokeColor }
-    if (updates.strokeWidth !== undefined) { el.strokeWidth = updates.strokeWidth }
+    if (updates.strokeWidth !== undefined) {
+      el.strokeWidth = updates.strokeWidth
+      el.lineWidth = updates.strokeWidth
+    }
     if (updates.fillColor !== undefined) { el.fillColor = updates.fillColor }
     if (updates.strokeStyle !== undefined) { el.strokeStyle = updates.strokeStyle }
     if (updates.textContent !== undefined) { el.textContent = updates.textContent }
     if (updates.fontColor !== undefined) { el.fontColor = updates.fontColor }
     if (updates.fontWeight !== undefined) { el.fontWeight = updates.fontWeight }
     if (updates.fontStyle !== undefined) { el.fontStyle = updates.fontStyle }
+    if (updates.bold !== undefined) { el.bold = updates.bold }
+    if (updates.italic !== undefined) { el.italic = updates.italic }
     if (updates.content !== undefined) { el.content = updates.content }
     if (updates.fontSize !== undefined) { el.fontSize = updates.fontSize }
     if (updates.color !== undefined) { el.color = updates.color }

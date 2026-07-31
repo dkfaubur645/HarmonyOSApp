@@ -782,6 +782,11 @@ struct EditorPage {
     this.replyAnnotationId = ''
   }
 
+  private handleBackToAnnotationPanel(): void {
+    this.isReplyPanelOpen = false
+    this.isAnnotationPanelOpen = true
+  }
+
   private handleSubmitReply(replyId: string, content: string): void {
     this.submitReply(replyId, content)
   }
@@ -1846,13 +1851,14 @@ struct EditorPage {
           .width('100%')
           .height('100%')
           .backgroundColor('#00000033')
-          .onClick(() => { this.handleCloseReplyPanel() })
+          .onClick(() => { this.handleBackToAnnotationPanel() })
 
         AnnotationReplyPanel({
           annotationId: this.replyAnnotationId,
           replies: this.replies,
           isLoading: this.isReplyLoading,
           onClose: () => { this.handleCloseReplyPanel() },
+          onBack: () => { this.handleBackToAnnotationPanel() },
           onSubmit: (replyId: string, content: string) => {
             this.handleSubmitReply(replyId, content)
           },
