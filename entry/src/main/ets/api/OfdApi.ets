@@ -264,11 +264,16 @@ export class OfdApi {
     const client: http.HttpRequest = http.createHttp()
     const url: string = this.baseUrl + '/save'
 
+    // 序列化请求体，记录大小便于排查
+    const payload: string = JSON.stringify(doc)
+    console.info('[OfdApi] POST /save 请求体大小: ' + String(payload.length) + ' chars (' +
+      String((payload.length / 1024).toFixed(1)) + ' KB), 页数: ' + String(doc.pageCount))
+
     try {
       const response: http.HttpResponse = await client.request(url, {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
-        extraData: JSON.stringify(doc),
+        extraData: payload,
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
         connectTimeout: 60000,
         readTimeout: 600000,
@@ -277,15 +282,17 @@ export class OfdApi {
       if (response.responseCode !== 200) {
         let errorMsg: string = 'HTTP ' + response.responseCode
         if (typeof response.result === 'string') {
-          errorMsg = response.result
+          errorMsg = 'HTTP ' + String(response.responseCode) + ': ' + response.result
         } else if (response.result instanceof ArrayBuffer) {
           try {
             const decoder: util.TextDecoder = new util.TextDecoder('utf-8')
-            errorMsg = decoder.decode(new Uint8Array(response.result))
+            const body: string = decoder.decode(new Uint8Array(response.result))
+            errorMsg = 'HTTP ' + String(response.responseCode) + ': ' + body
           } catch (e) {
-            errorMsg = 'HTTP ' + response.responseCode
+            errorMsg = 'HTTP ' + String(response.responseCode) + ' (响应体无法解析)'
           }
         }
+        console.error('[OfdApi] /save 失败: ' + errorMsg + ', 请求体大小: ' + String(payload.length))
         throw new Error(errorMsg)
       }
 

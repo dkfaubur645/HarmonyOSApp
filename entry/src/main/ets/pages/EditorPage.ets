@@ -845,10 +845,24 @@ struct EditorPage {
       promptAction.showToast({ message: '当前文档尚未解析，无法保存' })
       return
     }
-    promptAction.showToast({ message: '正在生成带批注的 OFD...' })
+    promptAction.showToast({ message: '正在保存文档...' })
     try {
+      // 1. 等待批注创建请求完成
       await this.waitForAnnotationCreates()
+      // 2. 校验服务器批注已同步
       await this.verifyServerAnnotationsBeforeExport()
+
+      // 3. ★ 调用 /save API 保存元素编辑（TEXT/IMAGE/PATH 等改动）
+      //    仅当存在未保存的编辑时才调用，避免无谓的网络请求
+      if (this.state.hasUnsavedElementEdits()) {
+        console.info('[EditorPage] 检测到未保存的元素编辑，调用 /save API')
+        await this.documentManager.saveDocument()
+        console.info('[EditorPage] 元素编辑已保存至服务器')
+      } else {
+        console.info('[EditorPage] 无未保存的元素编辑，跳过 /save 调用')
+      }
+
+      // 4. 导出带批注的 OFD（包含已保存的元素编辑）
       const data: ArrayBuffer = await this.exportManager.exportWithAnnotations(this.state.fileId)
       const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions()
       saveOptions.newFileNames = [this.savedOfdFileName()]
@@ -859,8 +873,8 @@ struct EditorPage {
         return
       }
       await saveArrayBufferToFile(uris[0], data)
-      promptAction.showToast({ message: '带批注的 OFD 已保存' })
-      console.info('[EditorPage] 带批注文档保存成功: ' + uris[0])
+      promptAction.showToast({ message: '文档已保存（含批注与编辑）' })
+      console.info('[EditorPage] 文档保存成功: ' + uris[0])
     } catch (error) {
       const message: string = error instanceof Error ? error.message : String(error)
       promptAction.showToast({ message: '保存失败: ' + message })
@@ -1020,6 +1034,11 @@ struct EditorPage {
     })
     await this.waitForAnnotationCreates()
     await this.verifyServerAnnotationsBeforeExport()
+
+    // ★ 保存元素编辑，确保导出的 OFD 包含最新改动
+    if (this.state.hasUnsavedElementEdits()) {
+      await this.documentManager.saveDocument()
+    }
 
     const latestOfd: ArrayBuffer =
       await this.exportManager.exportWithAnnotations(this.state.fileId)

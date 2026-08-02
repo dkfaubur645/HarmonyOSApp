@@ -1,6 +1,6 @@
 // store/AppState.ets
 
-import { OfdDocumentDTO, PageDTO, AnnotationDTO, OutlineItem, ElementDTO } from '../model/OfdTypes'
+import { OfdDocumentDTO, PageDTO, AnnotationDTO, OutlineItem, ElementDTO, ElementSyncItem } from '../model/OfdTypes'
 import { generateId } from '../utils/FileUtil'
 
 interface ElementSearchResult {
@@ -88,6 +88,163 @@ export class AppState {
       }
     })
   }
+
+  // ===== 从当前状态构建 OfdDocumentDTO（用于调用 /save） =====
+
+  /**
+   * 根据当前 AppState 中的 pages/fileId/title/outlines 构建 OfdDocumentDTO。
+   *
+   * 关键处理：
+   * 1. 过滤掉 pageBackgroundBase64（客户端渲染专用，体积巨大）
+   * 2. 过滤掉后端不支持的客户端专有字段（开发时新增的几何图形/新文本体系字段）
+   * 3. 同步客户端字段值到后端对应字段（textContent→content, fontColor→color 等）
+   */
+  buildDocument(): OfdDocumentDTO {
+    const pagesCopy: PageDTO[] = this.pages.map((page: PageDTO) => {
+      const pageCopy: PageDTO = {
+        pageIndex: page.pageIndex,
+        width: page.width,
+        height: page.height,
+        elements: page.elements ? page.elements.map((el: ElementDTO) => {
+          return this.buildSaveElement(el)
+        }) : []
+      }
+      if (page.sourcePageIndex !== undefined) {
+        pageCopy.sourcePageIndex = page.sourcePageIndex
+      }
+      if (page.rotate !== undefined) {
+        pageCopy.rotate = page.rotate
+      }
+      return pageCopy
+    })
+
+    const doc: OfdDocumentDTO = {
+      fileId: this.fileId,
+      title: this.title,
+      pageCount: this.pages.length,
+      pages: pagesCopy,
+      outlines: this.outlines
+    }
+    return doc
+  }
+
+  /**
+   * 将客户端 ElementDTO 转换为后端期望的元素格式。
+   *
+   * 使用白名单方式：只保留后端期望的字段，过滤掉开发时新增的客户端专有字段。
+   * 同时同步客户端字段值到后端对应字段（textContent→content, fontColor→color 等）。
+   */
+  private buildSaveElement(el: ElementDTO): ElementDTO {
+    // 深拷贝元素作为源数据
+    const src: Record<string, Object> = JSON.parse(JSON.stringify(el)) as Record<string, Object>
+
+    // 同步客户端字段到后端字段（确保编辑值不丢失）
+    if (src['textContent'] !== undefined && src['textContent'] !== null) {
+      src['content'] = src['textContent']
+    }
+    if (src['fontColor'] !== undefined && src['fontColor'] !== null) {
+      src['color'] = src['fontColor']
+    }
+    if (src['fontWeight'] !== undefined && src['fontWeight'] !== null) {
+      src['bold'] = (src['fontWeight'] === 'bold')
+    }
+    if (src['fontStyle'] !== undefined && src['fontStyle'] !== null) {
+      src['italic'] = (src['fontStyle'] === 'italic')
+    }
+    if (src['strokeWidth'] !== undefined && src['strokeWidth'] !== null) {
+      if (src['lineWidth'] === undefined || src['lineWidth'] === null) {
+        src['lineWidth'] = src['strokeWidth']
+      }
+    }
+
+    // 后端期望的字段白名单（来自 /parse 返回的 50 个字段）
+    const backendFields: string[] = [
+      'id', 'xmlObjId', 'type', 'x', 'y', 'width', 'height', 'ctm',
+      'content', 'fontSize', 'color', 'fontFamily', 'bold', 'italic',
+      'verticalLayout', 'passwordGrid', 'glyphAdvanceMm', 'textAlign',
+      'letterSpacingMm', 'lineSpacingMm', 'rotation', 'scaleX', 'scaleY',
+      'pathData', 'fillColor', 'strokeColor', 'lineWidth',
+      'pathFillEnabled', 'pathStrokeEnabled', 'pathLocalCoords',
+      'dashPattern', 'lineCap', 'lineJoin',
+      'resourceId', 'imageBase64', 'imageUrl', 'imageData',
+      'isNew', 'isDirty', 'isDeleted', 'imageContentDirty',
+      'originalX', 'originalY', 'originalWidth', 'originalHeight',
+      'originalRotation', 'originalContent', 'originalFontSize',
+      'originalColor', 'originalFontSizeOverridden'
+    ]
+
+    // 只保留白名单中存在的字段
+    const result: Record<string, Object> = {}
+    for (let i = 0; i < backendFields.length; i++) {
+      const key: string = backendFields[i]
+      if (src[key] !== undefined && src[key] !== null) {
+        result[key] = src[key]
+      }
+    }
+
+    // 通过 JSON 序列化/反序列化安全转换为 ElementDTO 类型
+    return JSON.parse(JSON.stringify(result)) as ElementDTO
+  }
+
+  /**
+   * 应用保存响应中的元素同步信息，更新元素的 xmlObjId。
+   * @param syncItems 保存响应头 X-OFD-Element-Sync 解析结果
+   */
+  applyElementSync(syncItems: ElementSyncItem[]): void {
+    if (!syncItems || syncItems.length === 0) {
+      return
+    }
+    syncItems.forEach((item: ElementSyncItem) => {
+      if (item.pageIndex < 0 || item.pageIndex >= this.pages.length) {
+        console.warn('[AppState] applyElementSync: 页索引越界 ' + String(item.pageIndex))
+        return
+      }
+      const page: PageDTO = this.pages[item.pageIndex]
+      if (!page || !page.elements) {
+        return
+      }
+      const el: ElementDTO | undefined =
+        page.elements.find((e: ElementDTO) => e.id === item.id)
+      if (el) {
+        el.xmlObjId = item.xmlObjId
+        console.info('[AppState] applyElementSync: 元素 ' + item.id + ' -> xmlObjId ' + item.xmlObjId)
+      }
+    })
+  }
+
+  /**
+   * 清除所有元素的 isDirty/isNew 标记（保存成功后调用）。
+   */
+  clearElementDirtyFlags(): void {
+    this.pages.forEach(page => {
+      if (page && page.elements) {
+        page.elements.forEach(el => {
+          el.isDirty = false
+          el.isNew = false
+        })
+      }
+    })
+  }
+
+  /**
+   * 检查是否存在未保存的元素编辑（isDirty 或 isNew）。
+   */
+  hasUnsavedElementEdits(): boolean {
+    for (let i = 0; i < this.pages.length; i++) {
+      const page = this.pages[i]
+      if (!page || !page.elements) {
+        continue
+      }
+      for (let j = 0; j < page.elements.length; j++) {
+        const el = page.elements[j]
+        if (el.isDirty || el.isNew) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   // ===== 页面操作 =====
   getCurrentPage(): PageDTO | undefined {
     if (this.pages.length === 0) {

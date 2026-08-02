@@ -1,6 +1,6 @@
 // business/DocumentManager.ets
 
-import { OfdApi } from '../api/OfdApi'
+import { OfdApi, SaveResult } from '../api/OfdApi'
 import { AppState } from '../store/AppState'
 import { OfdDocumentDTO, PageDTO, OutlineItem } from '../model/OfdTypes'
 import { readFileToArrayBuffer } from '../utils/FileUtil'
@@ -155,6 +155,49 @@ export class DocumentManager {
 
   getErrorMessage(): string {
     return this.state.errorMessage
+  }
+
+  // ============================================================
+  // 保存文档（调用 /save API，持久化元素编辑）
+  // ============================================================
+
+  /**
+   * 调用后端 /save 接口，将当前 AppState 中的元素编辑（TEXT/IMAGE/PATH 等）
+   * 提交到服务器持久化，并同步元素的 xmlObjId。
+   *
+   * @returns 保存后的 OFD 二进制数据（ArrayBuffer）
+   */
+  async saveDocument(): Promise<ArrayBuffer> {
+    if (this.state.fileId.trim().length === 0) {
+      throw new Error('缺少文档 fileId，无法保存')
+    }
+
+    // 从当前状态构建文档 DTO（已过滤 pageBackgroundBase64 等大字段）
+    const doc: OfdDocumentDTO = this.state.buildDocument()
+
+    // 统计请求体大小，便于排查 500 问题
+    const payloadStr: string = JSON.stringify(doc)
+    console.info('[DocumentManager] 开始保存文档编辑，fileId=' + this.state.fileId +
+      ', 页数=' + String(doc.pageCount) +
+      ', 请求体大小=' + String(payloadStr.length) + ' chars (' +
+      String((payloadStr.length / 1024).toFixed(1)) + ' KB)')
+
+    const result: SaveResult = await this.api.save(doc)
+
+    if (result.arrayBuffer.byteLength === 0) {
+      throw new Error('服务器返回了空的 OFD 文件')
+    }
+
+    // 应用元素同步信息（更新 xmlObjId）
+    this.state.applyElementSync(result.syncHeaders)
+
+    // 清除元素的 isDirty/isNew 标记
+    this.state.clearElementDirtyFlags()
+
+    console.info('[DocumentManager] 文档编辑保存成功，同步元素数=' +
+      String(result.syncHeaders.length))
+
+    return result.arrayBuffer
   }
 
   // ============================================================

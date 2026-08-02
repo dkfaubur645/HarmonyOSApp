@@ -94,10 +94,10 @@ export struct ElementEditToolbar {
     }
     this.isSyncing = true
     this.boundId = this.element.id
-    this.fieldX = (this.element.x * 0.01).toFixed(2)
-    this.fieldY = (this.element.y * 0.01).toFixed(2)
-    this.fieldW = (this.element.width * 0.01).toFixed(2)
-    this.fieldH = (this.element.height * 0.01).toFixed(2)
+    this.fieldX = (this.element.x).toFixed(2)
+    this.fieldY = (this.element.y).toFixed(2)
+    this.fieldW = (this.element.width).toFixed(2)
+    this.fieldH = (this.element.height).toFixed(2)
     this.fieldStrokeWidth = (this.element.strokeWidth ?? this.element.lineWidth ?? 1).toFixed(2)
     this.fieldFontSize = (this.element.fontSize ?? 4).toFixed(2)
     this.fieldLetterSpacing = (this.element.letterSpacingMm ?? 0).toFixed(2)
